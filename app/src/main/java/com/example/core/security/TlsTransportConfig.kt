@@ -1,8 +1,13 @@
 package com.example.core.security
 
+import com.example.core.diagnostics.DiagnosticCategory
+import com.example.core.diagnostics.DiagnosticLevel
+import com.example.core.diagnostics.ShareLishDiagnostics
+import java.io.EOFException
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.security.KeyStore
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
@@ -269,10 +274,24 @@ class MutualTlsTransportConfig(
         handshakeTimeoutMs: Int,
         trustManager: PinningPeerTrustManager? = null
     ): VerifiedTlsChannelInfo {
+        val role = if (sslSocket.useClientMode) "CLI" else "SRV"
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.TLS,
+            DiagnosticLevel.INFO,
+            "${role}_TLS_START",
+            "Handshake mutual TLS ($role) dimulai."
+        )
         sslSocket.soTimeout = handshakeTimeoutMs
         try {
             sslSocket.startHandshake()
         } catch (e: Exception) {
+            val stage = classifyTlsFailureStage(e, trustManager?.capturedValidationResult)
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.TLS,
+                DiagnosticLevel.ERROR,
+                "${role}_TLS_STAGE_$stage",
+                "Handshake TLS ($role) gagal pada tahap $stage (${e.javaClass.simpleName})."
+            )
             throw mapTlsException(e, trustManager?.capturedValidationResult)
         }
 
@@ -348,6 +367,34 @@ class MutualTlsTransportConfig(
         }
     }
 
+    private fun classifyTlsFailureStage(
+        error: Throwable,
+        validation: CertificateValidationResult?
+    ): String {
+        val msg = error.message.orEmpty()
+        val causeName = error.cause?.javaClass?.simpleName.orEmpty()
+        val causeMsg = error.cause?.message.orEmpty()
+        val combined = "$msg $causeMsg"
+        return when {
+            validation is CertificateValidationResult.Expired -> "CERT_EXPIRED"
+            validation is CertificateValidationResult.NotYetValid -> "CERT_NOT_YET_VALID"
+            validation is CertificateValidationResult.Invalid -> "CERT_INVALID"
+            error is SocketTimeoutException || error.cause is SocketTimeoutException -> "HANDSHAKE_TIMEOUT"
+            error is EOFException || error.cause is EOFException -> "PEER_EOF"
+            causeName.contains("InvalidKey", ignoreCase = true) ||
+                combined.contains("Incompatible digest", ignoreCase = true) ||
+                combined.contains("keystore", ignoreCase = true) -> "KEYSTORE_SIGN"
+            combined.contains("Fingerprint", ignoreCase = true) -> "TRUST_PIN_CHANGED"
+            combined.contains("belum dipercaya", ignoreCase = true) -> "TRUST_UNKNOWN"
+            combined.contains("expired", ignoreCase = true) ||
+                combined.contains("kedaluwarsa", ignoreCase = true) -> "CERT_EXPIRED"
+            combined.contains("not yet valid", ignoreCase = true) ||
+                combined.contains("belum berlaku", ignoreCase = true) -> "CERT_NOT_YET_VALID"
+            error is CertificateException || combined.contains("certificate", ignoreCase = true) -> "CERT_VERIFY"
+            else -> "HANDSHAKE"
+        }
+    }
+
     private fun mapTlsException(
         error: Throwable,
         validation: CertificateValidationResult?
@@ -361,6 +408,12 @@ class MutualTlsTransportConfig(
                 TlsSecurityException(TlsErrorCode.CERTIFICATE_INVALID, validation.reason, error)
             validation is CertificateValidationResult.Invalid ->
                 TlsSecurityException(TlsErrorCode.CERTIFICATE_INVALID, validation.reason, error)
+            error is SocketTimeoutException || error.cause is SocketTimeoutException ->
+                TlsSecurityException(
+                    TlsErrorCode.HANDSHAKE_FAILED,
+                    "Waktu handshake TLS habis. Koneksi ditolak tanpa fallback plaintext.",
+                    error
+                )
             message.contains("Fingerprint", ignoreCase = true) ->
                 TlsSecurityException(TlsErrorCode.FINGERPRINT_CHANGED, "Fingerprint sertifikat perangkat berubah.", error)
             message.contains("belum dipercaya", ignoreCase = true) ->

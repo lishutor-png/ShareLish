@@ -4,6 +4,9 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
+import com.example.core.diagnostics.DiagnosticCategory
+import com.example.core.diagnostics.DiagnosticLevel
+import com.example.core.diagnostics.ShareLishDiagnostics
 
 /**
  * Production Android implementation wrapping NsdManager and WifiManager.MulticastLock.
@@ -20,6 +23,7 @@ class AndroidNsdPlatformAdapter(
     private val wifiManager: WifiManager? by lazy {
         appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
     }
+    private val multicastLockGuard = Any()
     private var multicastLock: WifiManager.MulticastLock? = null
 
     private class AndroidHandle(
@@ -41,6 +45,13 @@ class AndroidNsdPlatformAdapter(
             }
         }
 
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.DISCOVERY,
+            DiagnosticLevel.INFO,
+            "SERVICE_ADVERTISE_START",
+            "Mengiklankan layanan NSD lokal (${config.serviceType}, attr=${config.txtAttributes.size})."
+        )
+
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
                 val actualName = serviceInfo.serviceName?.takeIf { it.isNotBlank() }
@@ -53,6 +64,12 @@ class AndroidNsdPlatformAdapter(
             }
 
             override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.DISCOVERY,
+                    DiagnosticLevel.INFO,
+                    "SERVICE_UNREGISTERED",
+                    "Iklan layanan NSD lokal dihentikan."
+                )
                 callback.onServiceUnregistered()
             }
 
@@ -72,22 +89,26 @@ class AndroidNsdPlatformAdapter(
     }
 
     override fun acquireMulticastLock() {
-        runCatching {
-            val lock = multicastLock ?: wifiManager
-                ?.createMulticastLock(MULTICAST_LOCK_TAG)
-                ?.apply { setReferenceCounted(false) }
-                ?.also { multicastLock = it }
-            if (lock != null && !lock.isHeld) {
-                lock.acquire()
+        synchronized(multicastLockGuard) {
+            runCatching {
+                val lock = multicastLock ?: wifiManager
+                    ?.createMulticastLock(MULTICAST_LOCK_TAG)
+                    ?.apply { setReferenceCounted(false) }
+                    ?.also { multicastLock = it }
+                if (lock != null && !lock.isHeld) {
+                    lock.acquire()
+                }
             }
         }
     }
 
     override fun releaseMulticastLock() {
-        runCatching {
-            val lock = multicastLock
-            if (lock != null && lock.isHeld) {
-                lock.release()
+        synchronized(multicastLockGuard) {
+            runCatching {
+                val lock = multicastLock
+                if (lock != null && lock.isHeld) {
+                    lock.release()
+                }
             }
         }
     }

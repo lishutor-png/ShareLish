@@ -7,9 +7,11 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import androidx.annotation.RequiresApi
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Production Android NsdManager implementation for local ShareLish device discovery.
@@ -31,6 +33,7 @@ class AndroidNsdDiscoveryAdapter(
     private val wifiManager: WifiManager? by lazy {
         appContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
     }
+    private val multicastLockGuard = Any()
     private var multicastLock: WifiManager.MulticastLock? = null
     private val directExecutor = Executor { command -> command.run() }
 
@@ -121,6 +124,7 @@ class AndroidNsdDiscoveryAdapter(
     ) {
         unregisterServiceInfoCallbackFor(serviceKey)
 
+        val hasEmittedValidUpdate = AtomicBoolean(false)
         val infoCallback = object : NsdManager.ServiceInfoCallback {
             override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
                 activeInfoCallbacks.remove(serviceKey, this)
@@ -129,12 +133,18 @@ class AndroidNsdDiscoveryAdapter(
 
             override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
                 val host = extractHostAddress(serviceInfo)
+                val port = serviceInfo.port
+                // API 34+ may deliver an interim update before A/AAAA or SRV records arrive.
+                if (host.isBlank() || port !in 1..65535) {
+                    return
+                }
+                hasEmittedValidUpdate.set(true)
                 callback.onServiceResolved(
                     ResolvedNsdService(
                         serviceName = serviceInfo.serviceName.orEmpty().ifBlank { serviceKey },
                         serviceType = serviceInfo.serviceType.orEmpty(),
                         hostAddress = host,
-                        port = serviceInfo.port,
+                        port = port,
                         attributes = extractTxtAttributes(serviceInfo)
                     )
                 )
@@ -142,6 +152,10 @@ class AndroidNsdDiscoveryAdapter(
 
             override fun onServiceLost() {
                 activeInfoCallbacks.remove(serviceKey, this)
+                if (!hasEmittedValidUpdate.get()) {
+                    // Release serialized resolve queue so other peers can still be resolved.
+                    callback.onResolveFailed(serviceKey, NsdManager.FAILURE_INTERNAL_ERROR)
+                }
             }
 
             override fun onServiceInfoCallbackUnregistered() {
@@ -205,7 +219,17 @@ class AndroidNsdDiscoveryAdapter(
     @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
     private fun extractHostAddress(serviceInfo: NsdServiceInfo): String {
         val addresses = serviceInfo.hostAddresses
-        val preferred = addresses.firstOrNull { it is Inet4Address } ?: addresses.firstOrNull()
+        return selectPreferredHostAddress(addresses)
+    }
+
+    private fun selectPreferredHostAddress(addresses: List<InetAddress>): String {
+        if (addresses.isEmpty()) return ""
+        val nonLoopback = addresses.filterNot { it.isLoopbackAddress || it.isAnyLocalAddress }
+        val preferred = nonLoopback.firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
+            ?: nonLoopback.firstOrNull { it is Inet4Address && !it.isLinkLocalAddress }
+            ?: nonLoopback.firstOrNull { it is Inet4Address }
+            ?: nonLoopback.firstOrNull { !it.isLinkLocalAddress }
+            ?: nonLoopback.firstOrNull()
         return preferred?.hostAddress.orEmpty()
     }
 
@@ -220,22 +244,26 @@ class AndroidNsdDiscoveryAdapter(
     }
 
     override fun acquireMulticastLock() {
-        runCatching {
-            val lock = multicastLock ?: wifiManager
-                ?.createMulticastLock(MULTICAST_LOCK_TAG)
-                ?.apply { setReferenceCounted(false) }
-                ?.also { multicastLock = it }
-            if (lock != null && !lock.isHeld) {
-                lock.acquire()
+        synchronized(multicastLockGuard) {
+            runCatching {
+                val lock = multicastLock ?: wifiManager
+                    ?.createMulticastLock(MULTICAST_LOCK_TAG)
+                    ?.apply { setReferenceCounted(false) }
+                    ?.also { multicastLock = it }
+                if (lock != null && !lock.isHeld) {
+                    lock.acquire()
+                }
             }
         }
     }
 
     override fun releaseMulticastLock() {
-        runCatching {
-            val lock = multicastLock
-            if (lock != null && lock.isHeld) {
-                lock.release()
+        synchronized(multicastLockGuard) {
+            runCatching {
+                val lock = multicastLock
+                if (lock != null && lock.isHeld) {
+                    lock.release()
+                }
             }
         }
     }

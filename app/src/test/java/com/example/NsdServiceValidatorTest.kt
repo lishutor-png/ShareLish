@@ -130,4 +130,33 @@ class NsdServiceValidatorTest {
             )
         )
     }
+
+    @Test
+    fun `normalizes trailing dot local suffix from OEM mDNS stacks`() {
+        val result = validator.validateResolvedService(
+            resolved = validResolved(serviceType = "_sharelish._tcp.local."),
+            ownDeviceId = "own9999xyz",
+            nowMillis = 5678L
+        )
+        assertTrue(result is ServiceValidationResult.Valid)
+        val device = (result as ServiceValidationResult.Valid).device
+        assertEquals("peer1234abcd", device.deviceId)
+        assertEquals("192.168.1.42", device.hostAddress)
+        assertEquals(45000, device.port)
+    }
+
+    @Test
+    fun `rejects loopback and unspecified host addresses`() {
+        val badHosts = listOf("0.0.0.0", "::", "::1", "localhost", "127.0.0.1", "127.0.1.1")
+        badHosts.forEach { host ->
+            assertEquals(
+                "Expected INVALID_HOST_ADDRESS for $host",
+                ServiceValidationResult.Invalid(InvalidServiceReason.INVALID_HOST_ADDRESS),
+                validator.validateResolvedService(
+                    resolved = validResolved(host = host),
+                    ownDeviceId = "own9999xyz"
+                )
+            )
+        }
+    }
 }

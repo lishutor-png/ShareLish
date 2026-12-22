@@ -241,4 +241,70 @@ class NsdDiscoveryManagerTest {
         assertEquals(NsdDiscoveryState.Inactive, manager.state.value)
         assertFalse(adapter.multicastHeld)
     }
+
+    @Test
+    fun `serviceLost while resolving clears slot and advances resolve queue`() = runTest {
+        val adapter = FakeDiscoveryAdapter()
+        val manager = NsdDiscoveryManager(adapter)
+
+        manager.startDiscovery(ownDeviceId = "self123456")
+        val callback = adapter.discoveryCallbacks.last()
+
+        callback.onServiceFound(RawDiscoveredService("Peer One", "_sharelish._tcp."))
+        callback.onServiceFound(RawDiscoveredService("Peer Two", "_sharelish._tcp."))
+
+        // Only Peer One is resolving initially
+        assertEquals(1, adapter.resolveRequests.size)
+        assertEquals("Peer One", adapter.resolveRequests[0].first.serviceName)
+
+        // Peer One disappears mid-resolve before any callback returns
+        callback.onServiceLost(RawDiscoveredService("Peer One", "_sharelish._tcp."))
+
+        // Queue must immediately advance to Peer Two
+        assertEquals(2, adapter.resolveRequests.size)
+        assertEquals("Peer Two", adapter.resolveRequests[1].first.serviceName)
+
+        // Late resolution of Peer One must be ignored, Peer Two must be accepted
+        adapter.resolveRequests[0].second.onServiceResolved(
+            resolvedPeer(serviceName = "Peer One", deviceId = "peerA001")
+        )
+        adapter.resolveRequests[1].second.onServiceResolved(
+            resolvedPeer(serviceName = "Peer Two", deviceId = "peerB002")
+        )
+
+        assertEquals(1, manager.devices.value.size)
+        assertEquals("peerB002", manager.devices.value.first().deviceId)
+    }
+
+    @Test
+    fun `retries once on FAILURE_ALREADY_ACTIVE then stops on second failure`() = runTest {
+        val adapter = FakeDiscoveryAdapter()
+        val manager = NsdDiscoveryManager(adapter)
+
+        manager.startDiscovery(ownDeviceId = "self123456")
+        val callback = adapter.discoveryCallbacks.last()
+
+        callback.onServiceFound(RawDiscoveredService("Busy Peer", "_sharelish._tcp."))
+        assertEquals(1, adapter.resolveRequests.size)
+
+        // First FAILURE_ALREADY_ACTIVE triggers a single retry
+        adapter.resolveRequests[0].second.onResolveFailed(
+            "Busy Peer",
+            NsdManager.FAILURE_ALREADY_ACTIVE
+        )
+        assertEquals(2, adapter.resolveRequests.size)
+        assertEquals("Busy Peer", adapter.resolveRequests[1].first.serviceName)
+
+        // Second FAILURE_ALREADY_ACTIVE does NOT loop infinitely
+        adapter.resolveRequests[1].second.onResolveFailed(
+            "Busy Peer",
+            NsdManager.FAILURE_ALREADY_ACTIVE
+        )
+        assertEquals(2, adapter.resolveRequests.size)
+
+        // Next peer still resolves normally after retry is exhausted
+        callback.onServiceFound(RawDiscoveredService("Next Peer", "_sharelish._tcp."))
+        assertEquals(3, adapter.resolveRequests.size)
+        assertEquals("Next Peer", adapter.resolveRequests[2].first.serviceName)
+    }
 }

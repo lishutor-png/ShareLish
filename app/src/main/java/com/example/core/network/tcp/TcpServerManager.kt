@@ -94,19 +94,20 @@ class TcpServerManager(
         val socketResult = withContext(dispatchers.io) {
             runCatching {
                 val activeTls = tlsConfig
+                val listenBacklog = maxConcurrentConnections.coerceAtLeast(DEFAULT_LISTEN_BACKLOG)
                 if (activeTls != null) {
                     // STRICT TLS: never fall back to plain ServerSocket.
                     activeTls.createServerSocket(
                         deviceId = deviceId,
                         requestedPort = requestedPort,
-                        backlog = maxConcurrentConnections.coerceAtLeast(2)
+                        backlog = listenBacklog
                     )
                 } else {
                     ServerSocket().apply {
                         reuseAddress = true
                         bind(
                             InetSocketAddress(requestedPort),
-                            maxConcurrentConnections.coerceAtLeast(2)
+                            listenBacklog
                         )
                     }
                 }
@@ -114,6 +115,12 @@ class TcpServerManager(
         }
 
         val boundSocket = socketResult.getOrElse { throwable ->
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.NETWORK,
+                DiagnosticLevel.ERROR,
+                "SRV_LISTEN_FAILED",
+                "Server TCP lokal gagal dibuka (${throwable.javaClass.simpleName})."
+            )
             _serverState.value = TcpServerState.Failed(
                 reason = if (tlsConfig != null && throwable is TlsSecurityException) {
                     ConnectionFailureReason.TLS_HANDSHAKE_FAILED
@@ -127,6 +134,12 @@ class TcpServerManager(
 
         val boundPort = boundSocket.localPort
         serverSocket = boundSocket
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.NETWORK,
+            DiagnosticLevel.OK,
+            "SRV_LISTEN_OK",
+            "Server TCP lokal aktif menunggu koneksi (tls=${tlsConfig != null})."
+        )
         _serverState.value = TcpServerState.Listening(boundPort = boundPort)
 
         acceptJob = scope.launch {
@@ -188,6 +201,13 @@ class TcpServerManager(
         val activeTls = tlsConfig
         var tlsInfo: VerifiedTlsChannelInfo? = null
 
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.NETWORK,
+            DiagnosticLevel.INFO,
+            "SRV_ACCEPT_OK",
+            "Koneksi TCP masuk diterima, memulai verifikasi."
+        )
+
         // Step 0 (Stage 3C): Perform and strictly verify mutual TLS handshake BEFORE reading any frame.
         if (activeTls != null) {
             tlsInfo = try {
@@ -197,16 +217,16 @@ class TcpServerManager(
                     handshakeTimeoutMs = readTimeoutMs.toInt()
                 )
             } catch (e: TlsSecurityException) {
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.TLS,
+                    DiagnosticLevel.ERROR,
+                    "SRV_TLS_${e.code.name}",
+                    "Handshake mutual TLS server gagal (${e.code.name})."
+                )
                 if (!sessionManager.isSessionBusy()) {
                     val gen = sessionManager.beginSession(
                         peerDeviceId = "",
                         initialState = ConnectionState.SecuringTls("Perangkat tidak dikenal", "")
-                    )
-                    ShareLishDiagnostics.record(
-                        DiagnosticCategory.TLS,
-                        DiagnosticLevel.ERROR,
-                        "SRV_TLS_${e.code.name}",
-                        "Handshake mutual TLS server gagal (${e.code.name})."
                     )
                     sessionManager.finishSessionIfCurrent(
                         gen,
@@ -218,7 +238,13 @@ class TcpServerManager(
                     )
                 }
                 return
-            } catch (_: IOException) {
+            } catch (e: IOException) {
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.TLS,
+                    DiagnosticLevel.WARN,
+                    "SRV_TLS_IO_ERROR",
+                    "Koneksi TLS masuk terputus sebelum handshake selesai (${e.javaClass.simpleName})."
+                )
                 return
             }
         }
@@ -845,6 +871,7 @@ class TcpServerManager(
 
     companion object {
         const val DEFAULT_MAX_CONCURRENT_CONNECTIONS = 2
+        const val DEFAULT_LISTEN_BACKLOG = 8
         const val DEFAULT_APPROVAL_TIMEOUT_MS = 30_000L
         const val DEFAULT_READ_TIMEOUT_MS = 15_000L
         const val SOCKET_BUFFER_SIZE_BYTES = 256 * 1024

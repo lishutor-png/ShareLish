@@ -17,6 +17,9 @@ import kotlinx.coroutines.sync.withLock
  * - Strict service type, protocol version, and anonymous device ID validation.
  * - Uses deviceId (NOT service name) as the unique peer identity to prevent duplicates.
  * - Serialized resolve queue so concurrent serviceFound events don't trigger FAILURE_ALREADY_ACTIVE.
+ * - Reentrant state lock protecting all callbacks arriving from Android NSD binder threads.
+ * - Clears in-flight resolve on serviceLost so the queue never deadlocks on disappearing peers.
+ * - One-shot retry on FAILURE_ALREADY_ACTIVE from overlapping OEM NSD calls.
  * - Monotonic generation token so overdue callbacks from stopped/older sessions never mutate state.
  * - Never auto-connects, opens TCP sockets, or sends data.
  */
@@ -26,6 +29,7 @@ class NsdDiscoveryManager(
     private val clock: () -> Long = { System.currentTimeMillis() }
 ) {
     private val mutex = Mutex()
+    private val stateLock = Any()
 
     private val _state = MutableStateFlow<NsdDiscoveryState>(NsdDiscoveryState.Inactive)
     val state: StateFlow<NsdDiscoveryState> = _state.asStateFlow()
@@ -47,10 +51,16 @@ class NsdDiscoveryManager(
     // Serialized resolve queue
     private val pendingResolveQueue = ArrayDeque<RawDiscoveredService>()
     private val pendingResolveNames = HashSet<String>()
+    private val retriedBusyNames = HashSet<String>()
+    private val activeResolveAttemptIds = HashMap<String, Long>()
+    private var nextResolveAttemptId: Long = 0L
     private var currentResolvingServiceName: String? = null
 
     suspend fun startDiscovery(ownDeviceId: String?) = mutex.withLock {
-        if (isDesiredActive && activeHandle != null && _state.value is NsdDiscoveryState.Discovering) {
+        val alreadyRunning = synchronized(stateLock) {
+            isDesiredActive && activeHandle != null && _state.value is NsdDiscoveryState.Discovering
+        }
+        if (alreadyRunning) {
             return@withLock
         }
         startDiscoveryInternalLocked(ownDeviceId)
@@ -65,30 +75,39 @@ class NsdDiscoveryManager(
         nextState: NsdDiscoveryState = NsdDiscoveryState.Inactive,
         clearDevices: Boolean = true
     ) = mutex.withLock {
-        isDesiredActive = false
-        activeGeneration++
+        synchronized(stateLock) {
+            isDesiredActive = false
+            activeGeneration++
+        }
         stopInternalLocked(clearDevices = clearDevices)
         _state.value = nextState
     }
 
     suspend fun dispose() = mutex.withLock {
-        isDesiredActive = false
-        activeGeneration++
+        synchronized(stateLock) {
+            isDesiredActive = false
+            activeGeneration++
+        }
         stopInternalLocked(clearDevices = true)
         _state.value = NsdDiscoveryState.Inactive
     }
 
     private fun startDiscoveryInternalLocked(deviceId: String?) {
-        val generation = ++activeGeneration
-        ownDeviceId = deviceId
-        isDesiredActive = true
-        devicesById.clear()
-        serviceNameToDeviceId.clear()
-        pendingResolveQueue.clear()
-        pendingResolveNames.clear()
-        currentResolvingServiceName = null
-        _devices.value = emptyList()
-        _state.value = NsdDiscoveryState.Discovering(activeResolveCount = 0)
+        val generation = synchronized(stateLock) {
+            val nextGen = ++activeGeneration
+            ownDeviceId = deviceId
+            isDesiredActive = true
+            devicesById.clear()
+            serviceNameToDeviceId.clear()
+            pendingResolveQueue.clear()
+            pendingResolveNames.clear()
+            retriedBusyNames.clear()
+            activeResolveAttemptIds.clear()
+            currentResolvingServiceName = null
+            _devices.value = emptyList()
+            _state.value = NsdDiscoveryState.Discovering(activeResolveCount = 0)
+            nextGen
+        }
 
         adapter.acquireMulticastLock()
 
@@ -120,20 +139,40 @@ class NsdDiscoveryManager(
 
         val startResult = adapter.startDiscovery(NsdServiceConfiguration.SERVICE_TYPE, callback)
         startResult.onSuccess { handle ->
-            if (generation == activeGeneration && isDesiredActive) {
-                activeHandle = handle
-            } else {
+            val shouldKeep = synchronized(stateLock) {
+                if (generation == activeGeneration && isDesiredActive) {
+                    activeHandle = handle
+                    true
+                } else {
+                    false
+                }
+            }
+            if (!shouldKeep) {
                 adapter.stopDiscovery(handle)
                 adapter.releaseMulticastLock()
             }
         }.onFailure { throwable ->
-            if (generation == activeGeneration) {
-                isDesiredActive = false
-                activeHandle = null
+            val shouldFail = synchronized(stateLock) {
+                if (generation == activeGeneration) {
+                    isDesiredActive = false
+                    activeHandle = null
+                    true
+                } else {
+                    false
+                }
+            }
+            if (shouldFail) {
                 adapter.releaseMulticastLock()
+                val reason = mapThrowableToReason(throwable)
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.DISCOVERY,
+                    DiagnosticLevel.ERROR,
+                    "DISCOVERY_EXCEPTION",
+                    "Gagal memulai pencarian NSD ($reason)."
+                )
                 _state.value = NsdDiscoveryState.Failed(
                     errorCode = ERROR_EXCEPTION,
-                    reason = mapThrowableToReason(throwable),
+                    reason = reason,
                     detailMessage = throwable.message ?: "Gagal memulai pencarian perangkat lokal."
                 )
             }
@@ -141,95 +180,143 @@ class NsdDiscoveryManager(
     }
 
     private fun stopInternalLocked(clearDevices: Boolean) {
-        val handle = activeHandle
-        activeHandle = null
-        pendingResolveQueue.clear()
-        pendingResolveNames.clear()
-        currentResolvingServiceName = null
+        val handle = synchronized(stateLock) {
+            val h = activeHandle
+            activeHandle = null
+            pendingResolveQueue.clear()
+            pendingResolveNames.clear()
+            retriedBusyNames.clear()
+            activeResolveAttemptIds.clear()
+            currentResolvingServiceName = null
+            if (clearDevices) {
+                devicesById.clear()
+                serviceNameToDeviceId.clear()
+                _devices.value = emptyList()
+            }
+            h
+        }
         adapter.cancelPendingResolutions()
         if (handle != null) {
             adapter.stopDiscovery(handle)
         }
         adapter.releaseMulticastLock()
-        if (clearDevices) {
-            devicesById.clear()
-            serviceNameToDeviceId.clear()
-            _devices.value = emptyList()
-        }
     }
 
     private fun handleDiscoveryStarted(generation: Long) {
-        if (!isGenerationActive(generation)) return
+        synchronized(stateLock) {
+            if (!isGenerationActiveLocked(generation)) return
+            updateDiscoveringStateLocked()
+        }
         ShareLishDiagnostics.record(
             DiagnosticCategory.DISCOVERY,
             DiagnosticLevel.INFO,
             "DISCOVERY_STARTED",
-            "Pemindaian layanan lokal dimulai."
+            "Pemindaian layanan lokal (${NsdServiceConfiguration.SERVICE_TYPE}) dimulai."
         )
-        updateDiscoveringState()
     }
 
     private fun handleServiceFound(generation: Long, service: RawDiscoveredService) {
-        if (!isGenerationActive(generation)) return
         if (!validator.isServiceTypeCompatible(service.serviceType)) return
         val name = service.serviceName.trim()
         if (name.isEmpty()) return
 
-        enqueueResolveLocked(generation, RawDiscoveredService(name, service.serviceType))
+        val nextToResolve = synchronized(stateLock) {
+            if (!isGenerationActiveLocked(generation)) return
+            retriedBusyNames.remove(name)
+            enqueueResolveLocked(RawDiscoveredService(name, service.serviceType))
+        }
+
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.DISCOVERY,
+            DiagnosticLevel.INFO,
+            "SERVICE_FOUND",
+            "Layanan ShareLish terdeteksi, menunggu resolusi."
+        )
+
+        if (nextToResolve != null) {
+            invokeAdapterResolve(generation, nextToResolve.first, nextToResolve.second)
+        }
     }
 
     private fun handleServiceLost(generation: Long, service: RawDiscoveredService) {
-        if (!isGenerationActive(generation)) return
         val name = service.serviceName.trim()
         if (name.isEmpty()) return
 
-        // Remove queued pending resolution if lost before resolve finished.
-        if (pendingResolveNames.remove(name)) {
-            pendingResolveQueue.removeAll { it.serviceName == name }
+        val nextToResolve = synchronized(stateLock) {
+            if (!isGenerationActiveLocked(generation)) return
+
+            if (pendingResolveNames.remove(name)) {
+                pendingResolveQueue.removeAll { it.serviceName == name }
+            }
+            retriedBusyNames.remove(name)
+            activeResolveAttemptIds.remove(name)
+
+            val wasResolving = currentResolvingServiceName == name
+            if (wasResolving) {
+                currentResolvingServiceName = null
+            }
+
+            val mappedDeviceId = serviceNameToDeviceId.remove(name)
+            if (mappedDeviceId != null) {
+                val current = devicesById[mappedDeviceId]
+                if (current != null && current.serviceName == name) {
+                    devicesById.remove(mappedDeviceId)
+                    publishDevicesLocked()
+                }
+            } else {
+                val matchingKey = devicesById.entries.firstOrNull { it.value.serviceName == name }?.key
+                if (matchingKey != null) {
+                    devicesById.remove(matchingKey)
+                    publishDevicesLocked()
+                }
+            }
+
+            if (wasResolving) {
+                dequeueNextResolveLocked()
+            } else {
+                updateDiscoveringStateLocked()
+                null
+            }
         }
 
-        val mappedDeviceId = serviceNameToDeviceId.remove(name)
-        if (mappedDeviceId != null) {
-            val current = devicesById[mappedDeviceId]
-            // Only remove if this lost serviceName matches the latest advertised name for that deviceId.
-            if (current != null && current.serviceName == name) {
-                devicesById.remove(mappedDeviceId)
-                publishDevices()
-            }
-        } else {
-            // Fallback match by exact serviceName if reverse map wasn't populated.
-            val matchingKey = devicesById.entries.firstOrNull { it.value.serviceName == name }?.key
-            if (matchingKey != null) {
-                devicesById.remove(matchingKey)
-                publishDevices()
-            }
+        if (nextToResolve != null) {
+            invokeAdapterResolve(generation, nextToResolve.first, nextToResolve.second)
         }
-
-        updateDiscoveringState()
     }
 
     private fun handleDiscoveryStopped(generation: Long) {
-        if (generation != activeGeneration) return
-        activeHandle = null
-        currentResolvingServiceName = null
-        pendingResolveQueue.clear()
-        pendingResolveNames.clear()
-        adapter.releaseMulticastLock()
-        if (!isDesiredActive && _state.value !is NsdDiscoveryState.NetworkUnavailable) {
-            _state.value = NsdDiscoveryState.Inactive
+        val shouldRelease = synchronized(stateLock) {
+            if (generation != activeGeneration) return
+            activeHandle = null
+            currentResolvingServiceName = null
+            pendingResolveQueue.clear()
+            pendingResolveNames.clear()
+            retriedBusyNames.clear()
+            activeResolveAttemptIds.clear()
+            if (!isDesiredActive && _state.value !is NsdDiscoveryState.NetworkUnavailable) {
+                _state.value = NsdDiscoveryState.Inactive
+            }
+            true
+        }
+        if (shouldRelease) {
+            adapter.releaseMulticastLock()
         }
     }
 
     private fun handleStartDiscoveryFailed(generation: Long, errorCode: Int) {
-        if (!isGenerationActive(generation)) return
-        isDesiredActive = false
-        activeHandle = null
-        currentResolvingServiceName = null
-        pendingResolveQueue.clear()
-        pendingResolveNames.clear()
+        val reason = synchronized(stateLock) {
+            if (!isGenerationActiveLocked(generation)) return
+            isDesiredActive = false
+            activeHandle = null
+            currentResolvingServiceName = null
+            pendingResolveQueue.clear()
+            pendingResolveNames.clear()
+            retriedBusyNames.clear()
+            activeResolveAttemptIds.clear()
+            mapErrorCodeToReason(errorCode)
+        }
         adapter.cancelPendingResolutions()
         adapter.releaseMulticastLock()
-        val reason = mapErrorCodeToReason(errorCode)
         ShareLishDiagnostics.record(
             DiagnosticCategory.DISCOVERY,
             DiagnosticLevel.ERROR,
@@ -243,106 +330,169 @@ class NsdDiscoveryManager(
         )
     }
 
-    private fun enqueueResolveLocked(generation: Long, service: RawDiscoveredService) {
-        if (currentResolvingServiceName == service.serviceName) return
-        if (!pendingResolveNames.add(service.serviceName)) return
+    private fun enqueueResolveLocked(service: RawDiscoveredService): Pair<RawDiscoveredService, Long>? {
+        if (currentResolvingServiceName == service.serviceName) return null
+        if (!pendingResolveNames.add(service.serviceName)) return null
         pendingResolveQueue.addLast(service)
-        updateDiscoveringState()
-        processNextResolve(generation)
+        return dequeueNextResolveLocked()
     }
 
-    private fun processNextResolve(generation: Long) {
-        if (!isGenerationActive(generation)) return
-        if (currentResolvingServiceName != null) return
+    private fun dequeueNextResolveLocked(): Pair<RawDiscoveredService, Long>? {
+        if (currentResolvingServiceName != null) {
+            updateDiscoveringStateLocked()
+            return null
+        }
         val next = pendingResolveQueue.removeFirstOrNull() ?: run {
-            updateDiscoveringState()
-            return
+            updateDiscoveringStateLocked()
+            return null
         }
         pendingResolveNames.remove(next.serviceName)
+        val attemptId = ++nextResolveAttemptId
+        activeResolveAttemptIds[next.serviceName] = attemptId
         currentResolvingServiceName = next.serviceName
-        updateDiscoveringState()
+        updateDiscoveringStateLocked()
+        return next to attemptId
+    }
 
+    private fun invokeAdapterResolve(generation: Long, service: RawDiscoveredService, attemptId: Long) {
         val resolveCallback = object : NsdResolveCallback {
             override fun onServiceResolved(resolved: ResolvedNsdService) {
-                handleServiceResolved(generation, next.serviceName, resolved)
+                handleServiceResolved(generation, attemptId, service.serviceName, resolved)
             }
 
             override fun onResolveFailed(serviceName: String, errorCode: Int) {
-                handleResolveFailed(generation, serviceName.ifBlank { next.serviceName })
+                handleResolveFailed(
+                    generation = generation,
+                    attemptId = attemptId,
+                    failedServiceName = serviceName.ifBlank { service.serviceName },
+                    serviceType = service.serviceType,
+                    errorCode = errorCode
+                )
             }
         }
 
-        val result = adapter.resolveService(next, resolveCallback)
+        val result = adapter.resolveService(service, resolveCallback)
         if (result.isFailure) {
-            handleResolveFailed(generation, next.serviceName)
+            handleResolveFailed(
+                generation = generation,
+                attemptId = attemptId,
+                failedServiceName = service.serviceName,
+                serviceType = service.serviceType,
+                errorCode = ERROR_EXCEPTION
+            )
         }
     }
 
     private fun handleServiceResolved(
         generation: Long,
+        attemptId: Long,
         queriedServiceName: String,
         resolved: ResolvedNsdService
     ) {
-        if (!isGenerationActive(generation)) return
+        val nextToResolve = synchronized(stateLock) {
+            if (!isGenerationActiveLocked(generation)) return
+            // Drop late callbacks for services that were lost or superseded by a newer attempt.
+            if (activeResolveAttemptIds[queriedServiceName] != attemptId) return
 
-        if (currentResolvingServiceName == queriedServiceName ||
-            currentResolvingServiceName == resolved.serviceName
-        ) {
-            currentResolvingServiceName = null
-        }
+            if (currentResolvingServiceName == queriedServiceName ||
+                currentResolvingServiceName == resolved.serviceName
+            ) {
+                currentResolvingServiceName = null
+            }
+            retriedBusyNames.remove(queriedServiceName)
+            retriedBusyNames.remove(resolved.serviceName)
 
-        when (
-            val validation = validator.validateResolvedService(
-                resolved = resolved,
-                ownDeviceId = ownDeviceId,
-                nowMillis = clock()
-            )
-        ) {
-            is ServiceValidationResult.Valid -> {
-                val device = validation.device
-                val previous = devicesById[device.deviceId]
-                if (previous != null && previous.serviceName != device.serviceName) {
-                    serviceNameToDeviceId.remove(previous.serviceName)
-                }
-                devicesById[device.deviceId] = device
-                serviceNameToDeviceId[device.serviceName] = device.deviceId
-                ShareLishDiagnostics.record(
-                    DiagnosticCategory.DISCOVERY,
-                    DiagnosticLevel.OK,
-                    "PEER_RESOLVED",
-                    "Perangkat lokal ditemukan (${devicesById.size} aktif)."
+            when (
+                val validation = validator.validateResolvedService(
+                    resolved = resolved,
+                    ownDeviceId = ownDeviceId,
+                    nowMillis = clock()
                 )
-                publishDevices()
+            ) {
+                is ServiceValidationResult.Valid -> {
+                    val device = validation.device
+                    val previous = devicesById[device.deviceId]
+                    if (previous != null && previous.serviceName != device.serviceName) {
+                        serviceNameToDeviceId.remove(previous.serviceName)
+                    }
+                    devicesById[device.deviceId] = device
+                    serviceNameToDeviceId[device.serviceName] = device.deviceId
+                    publishDevicesLocked()
+                    ShareLishDiagnostics.record(
+                        DiagnosticCategory.DISCOVERY,
+                        DiagnosticLevel.OK,
+                        "PEER_RESOLVED",
+                        "Resolusi alamat dan port layanan berhasil (${devicesById.size} perangkat aktif)."
+                    )
+                }
+
+                is ServiceValidationResult.Invalid -> {
+                    if (validation.reason != InvalidServiceReason.SELF_DEVICE) {
+                        ShareLishDiagnostics.record(
+                            DiagnosticCategory.DISCOVERY,
+                            DiagnosticLevel.WARN,
+                            "PEER_INVALID_${validation.reason.name}",
+                            "Layanan diabaikan saat validasi (${validation.reason.name})."
+                        )
+                    }
+                }
             }
 
-            is ServiceValidationResult.Invalid -> {
-                // Invalid, incompatible, or self service is intentionally ignored.
+            dequeueNextResolveLocked()
+        }
+
+        if (nextToResolve != null) {
+            invokeAdapterResolve(generation, nextToResolve.first, nextToResolve.second)
+        }
+    }
+
+    private fun handleResolveFailed(
+        generation: Long,
+        attemptId: Long,
+        failedServiceName: String,
+        serviceType: String,
+        errorCode: Int
+    ) {
+        val nextToResolve = synchronized(stateLock) {
+            if (!isGenerationActiveLocked(generation)) return
+            if (activeResolveAttemptIds[failedServiceName] != attemptId) return
+            activeResolveAttemptIds.remove(failedServiceName)
+            if (currentResolvingServiceName == failedServiceName) {
+                currentResolvingServiceName = null
             }
+            // Retry once if NsdManager reported FAILURE_ALREADY_ACTIVE from an overlapping call.
+            if (errorCode == NsdManager.FAILURE_ALREADY_ACTIVE &&
+                retriedBusyNames.add(failedServiceName) &&
+                pendingResolveNames.add(failedServiceName)
+            ) {
+                pendingResolveQueue.addLast(RawDiscoveredService(failedServiceName, serviceType))
+            }
+            dequeueNextResolveLocked()
         }
 
-        processNextResolve(generation)
-    }
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.DISCOVERY,
+            DiagnosticLevel.WARN,
+            "RESOLVE_FAILED_$errorCode",
+            "Resolusi layanan NSD gagal (kode=$errorCode)."
+        )
 
-    private fun handleResolveFailed(generation: Long, failedServiceName: String) {
-        if (!isGenerationActive(generation)) return
-        if (currentResolvingServiceName == failedServiceName) {
-            currentResolvingServiceName = null
+        if (nextToResolve != null) {
+            invokeAdapterResolve(generation, nextToResolve.first, nextToResolve.second)
         }
-        // Keep discovery running so other peers on the LAN can still be resolved cleanly.
-        processNextResolve(generation)
     }
 
-    private fun publishDevices() {
+    private fun publishDevicesLocked() {
         _devices.value = devicesById.values.sortedBy { it.displayName.lowercase() }
     }
 
-    private fun updateDiscoveringState() {
+    private fun updateDiscoveringStateLocked() {
         if (!isDesiredActive) return
         val activeCount = pendingResolveQueue.size + if (currentResolvingServiceName != null) 1 else 0
         _state.value = NsdDiscoveryState.Discovering(activeResolveCount = activeCount)
     }
 
-    private fun isGenerationActive(generation: Long): Boolean {
+    private fun isGenerationActiveLocked(generation: Long): Boolean {
         return generation == activeGeneration && isDesiredActive
     }
 
@@ -369,7 +519,7 @@ class NsdDiscoveryManager(
             NsdDiscoveryFailureReason.INTERNAL_ERROR -> "Terjadi kendala internal NSD saat memindai jaringan."
             NsdDiscoveryFailureReason.MAX_LIMIT_REACHED -> "Batas maksimum operasi NSD perangkat tercapai."
             NsdDiscoveryFailureReason.SECURITY_ERROR -> "Izin jaringan tidak memadai untuk memindai perangkat."
-            NsdDiscoveryFailureReason.INVALID_CONFIGURATION -> "Konfigurasi tipe layanan pencarian tidak valid."
+            NsdDiscoveryFailureReason.INVALID_CONFIGURATION -> "Konfigurasi nama atau tipe layanan NSD tidak valid."
             NsdDiscoveryFailureReason.UNKNOWN -> "Pencarian perangkat gagal (kode: $errorCode)."
         }
     }

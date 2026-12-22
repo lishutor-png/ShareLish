@@ -19,6 +19,7 @@ import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.NoRouteToHostException
 import java.net.Socket
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
@@ -120,9 +121,21 @@ class TcpClientManager(
         try {
             val rawSocket = Socket()
             activeSocket = rawSocket
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.NETWORK,
+                DiagnosticLevel.INFO,
+                "TCP_CONNECT_START",
+                "Memulai koneksi TCP ke perangkat penerima."
+            )
             withContext(dispatchers.io) {
                 rawSocket.connect(InetSocketAddress(hostAddress, port), connectTimeoutMs)
             }
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.NETWORK,
+                DiagnosticLevel.OK,
+                "TCP_CONNECT_OK",
+                "Koneksi TCP berhasil terhubung."
+            )
 
             val activeTls = tlsConfig
             var tlsInfo: VerifiedTlsChannelInfo? = null
@@ -591,6 +604,12 @@ class TcpClientManager(
                 }
             )
         } catch (_: ConnectException) {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.NETWORK,
+                DiagnosticLevel.ERROR,
+                "TCP_CONNECT_REFUSED",
+                "Koneksi TCP ditolak oleh penerima (Connection refused)."
+            )
             sessionManager.finishSessionIfCurrent(
                 generation,
                 ConnectionState.Failed(
@@ -600,6 +619,12 @@ class TcpClientManager(
                 )
             )
         } catch (_: SocketTimeoutException) {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.NETWORK,
+                DiagnosticLevel.ERROR,
+                "TCP_CONNECT_TIMEOUT",
+                "Waktu koneksi TCP habis (timeout)."
+            )
             sessionManager.finishSessionIfCurrent(
                 generation,
                 ConnectionState.Failed(
@@ -609,6 +634,12 @@ class TcpClientManager(
                 )
             )
         } catch (_: NoRouteToHostException) {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.NETWORK,
+                DiagnosticLevel.ERROR,
+                "TCP_HOST_UNREACHABLE",
+                "Perangkat tidak dapat dijangkau di jaringan lokal."
+            )
             sessionManager.finishSessionIfCurrent(
                 generation,
                 ConnectionState.Failed(
@@ -618,6 +649,12 @@ class TcpClientManager(
                 )
             )
         } catch (_: UnknownHostException) {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.NETWORK,
+                DiagnosticLevel.ERROR,
+                "TCP_UNKNOWN_HOST",
+                "Alamat perangkat tidak dapat ditemukan."
+            )
             sessionManager.finishSessionIfCurrent(
                 generation,
                 ConnectionState.Failed(
@@ -626,7 +663,37 @@ class TcpClientManager(
                     detailMessage = "Alamat perangkat tidak dapat ditemukan."
                 )
             )
-        } catch (_: IOException) {
+        } catch (e: SocketException) {
+            val isRefused = e.message?.contains("refused", ignoreCase = true) == true
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.NETWORK,
+                DiagnosticLevel.ERROR,
+                if (isRefused) "TCP_CONNECT_REFUSED" else "TCP_SOCKET_ERROR",
+                if (isRefused) {
+                    "Koneksi TCP ditolak oleh penerima (Connection refused)."
+                } else {
+                    "Koneksi socket terputus (${e.javaClass.simpleName})."
+                }
+            )
+            sessionManager.finishSessionIfCurrent(
+                generation,
+                if (isRefused) {
+                    ConnectionState.Failed(
+                        peerName = peerDisplayName,
+                        reason = ConnectionFailureReason.CONNECTION_REFUSED,
+                        detailMessage = "Koneksi ditolak. Pastikan perangkat penerima aktif."
+                    )
+                } else {
+                    ConnectionState.Disconnected(peerDisplayName, "Koneksi jaringan terputus.")
+                }
+            )
+        } catch (e: IOException) {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.NETWORK,
+                DiagnosticLevel.WARN,
+                "TCP_IO_ERROR",
+                "Koneksi jaringan terputus (${e.javaClass.simpleName})."
+            )
             sessionManager.finishSessionIfCurrent(
                 generation,
                 ConnectionState.Disconnected(peerDisplayName, "Koneksi jaringan terputus.")

@@ -65,7 +65,7 @@ class NsdServiceValidator(
         }
 
         val host = resolved.hostAddress.trim()
-        if (host.isEmpty()) {
+        if (host.isEmpty() || isUnconnectableHost(host)) {
             return ServiceValidationResult.Invalid(InvalidServiceReason.INVALID_HOST_ADDRESS)
         }
 
@@ -97,8 +97,26 @@ class NsdServiceValidator(
 
     companion object {
         fun normalizeServiceType(rawType: String): String {
-            val trimmed = rawType.trim().lowercase()
-            return if (trimmed.endsWith(".")) trimmed else "$trimmed."
+            var trimmed = rawType.trim().lowercase()
+            if (trimmed.isEmpty()) return ""
+            if (!trimmed.endsWith(".")) {
+                trimmed = "$trimmed."
+            }
+            if (trimmed.endsWith(".local.")) {
+                trimmed = trimmed.removeSuffix("local.")
+            }
+            return trimmed
+        }
+
+        private fun isUnconnectableHost(host: String): Boolean {
+            val lower = host.lowercase()
+            return lower == "0.0.0.0" ||
+                lower == "::" ||
+                lower == "::1" ||
+                lower == "0:0:0:0:0:0:0:1" ||
+                lower == "0:0:0:0:0:0:0:0" ||
+                lower == "localhost" ||
+                lower.startsWith("127.")
         }
     }
 }

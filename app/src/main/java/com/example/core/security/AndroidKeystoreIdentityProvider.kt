@@ -2,6 +2,9 @@ package com.example.core.security
 
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
+import com.example.core.diagnostics.DiagnosticCategory
+import com.example.core.diagnostics.DiagnosticLevel
+import com.example.core.diagnostics.ShareLishDiagnostics
 import java.math.BigInteger
 import java.security.KeyPairGenerator
 import java.security.KeyStore
@@ -17,7 +20,9 @@ import javax.security.auth.x500.X500Principal
  *
  * Security guarantees:
  * - Private key is generated inside AndroidKeyStore and never exported or transmitted.
- * - Uses EC P-256 with SHA-256 digest and a 2-year certificate validity window.
+ * - Uses EC P-256 with a 2-year certificate validity window.
+ * - Allows DIGEST_NONE + SHA-256/384/512 because Android Conscrypt (BoringSSL) pre-hashes
+ *   the TLS 1.2/1.3 handshake transcript and delegates NONEwithECDSA to AndroidKeyStore.
  * - Re-generates cleanly if the stored entry is missing, corrupt, or expired.
  */
 class AndroidKeystoreIdentityProvider(
@@ -52,7 +57,18 @@ class AndroidKeystoreIdentityProvider(
                 )
             }
             // Stored cert is expired or invalid -> delete and regenerate fresh identity
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.TLS,
+                DiagnosticLevel.WARN,
+                "KEYSTORE_CERT_REGEN",
+                "Sertifikat perangkat lokal tidak valid atau kedaluwarsa, membuat identitas baru."
+            )
             runCatching { keyStore.deleteEntry(keyAlias) }
+        }
+
+        // Remove legacy v1 alias (created with SHA-256 only, incompatible with Conscrypt NONEwithECDSA).
+        if (keyAlias == DEFAULT_KEY_ALIAS && runCatching { keyStore.containsAlias(LEGACY_KEY_ALIAS_V1) }.getOrDefault(false)) {
+            runCatching { keyStore.deleteEntry(LEGACY_KEY_ALIAS_V1) }
         }
 
         val shortId = deviceId.filter { it.isLetterOrDigit() }.take(12).ifBlank { "device" }
@@ -69,7 +85,12 @@ class AndroidKeystoreIdentityProvider(
             KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY
         )
             .setAlgorithmParameterSpec(java.security.spec.ECGenParameterSpec("secp256r1"))
-            .setDigests(KeyProperties.DIGEST_SHA256)
+            .setDigests(
+                KeyProperties.DIGEST_NONE,
+                KeyProperties.DIGEST_SHA256,
+                KeyProperties.DIGEST_SHA384,
+                KeyProperties.DIGEST_SHA512
+            )
             .setCertificateSubject(X500Principal("CN=${CertificateValidator.SUBJECT_CN_PREFIX}$shortId"))
             .setCertificateSerialNumber(serial)
             .setCertificateNotBefore(start)
@@ -86,6 +107,13 @@ class AndroidKeystoreIdentityProvider(
         val generatedCert = keyStore.getCertificate(keyAlias) as? X509Certificate
             ?: error("AndroidKeyStore gagal membuat sertifikat X.509.")
 
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.TLS,
+            DiagnosticLevel.OK,
+            "KEYSTORE_CERT_CREATED",
+            "Identitas sertifikat EC P-256 dibuat di AndroidKeyStore (siap mTLS Conscrypt)."
+        )
+
         return DeviceCertificateIdentity(
             alias = keyAlias,
             keyStore = keyStore,
@@ -97,7 +125,8 @@ class AndroidKeystoreIdentityProvider(
 
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        const val DEFAULT_KEY_ALIAS = "sharelish_tls_device_key_v1"
+        private const val LEGACY_KEY_ALIAS_V1 = "sharelish_tls_device_key_v1"
+        const val DEFAULT_KEY_ALIAS = "sharelish_tls_device_key_v2"
         const val DEFAULT_VALIDITY_DAYS = 730 // 2 years
         private const val CLOCK_SKEW_BUFFER_MS = 5 * 60_000L
     }
