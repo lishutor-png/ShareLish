@@ -1,0 +1,543 @@
+<resources>
+    <string name="app_name">ShareLish</string>
+    <string name="app_tagline">Connect. Select. Share.</string>
+    <string name="app_stage_badge">Wi-Fi Lokal Aman</string>
+
+    <!-- Navigation -->
+    <string name="nav_home">Beranda</string>
+    <string name="nav_history">Riwayat</string>
+    <string name="nav_settings">Pengaturan</string>
+    <string name="action_back">Kembali</string>
+
+    <!-- Home -->
+    <string name="home_device_label">Perangkat Ini</string>
+    <string name="home_device_default_tag">Model bawaan</string>
+    <string name="home_device_custom_tag">Nama kustom</string>
+    <string name="home_device_edit_hint">Ketuk untuk mengatur identitas perangkat</string>
+    <string name="home_network_section_title">Status Koneksi Lokal</string>
+    <string name="home_wifi_label">Wi-Fi</string>
+    <string name="home_local_network_label">Jaringan Lokal</string>
+    <string name="status_connected">Terhubung</string>
+    <string name="status_disconnected">Tidak terhubung</string>
+    <string name="status_local_ready">Tersedia</string>
+    <string name="status_local_unavailable">Tidak tersedia</string>
+    <string name="home_network_ready_desc">Perangkat berada di jaringan Wi-Fi lokal dan siap untuk tahap penemuan perangkat.</string>
+    <string name="home_network_offline_desc">Hubungkan ke jaringan Wi-Fi lokal untuk menggunakan fitur berbagi file tanpa internet.</string>
+    <string name="home_network_non_wifi_desc">Terhubung ke jaringan non-Wi-Fi. Gunakan Wi-Fi lokal agar berbagi file antarperangkat dapat berjalan.</string>
+    <string name="home_actions_section_title">Aksi Utama</string>
+    <string name="action_send_file">Kirim File</string>
+    <string name="action_send_subtitle">Siapkan pengiriman melalui Wi-Fi lokal</string>
+    <string name="action_receive_file">Terima File</string>
+    <string name="action_receive_subtitle">Siapkan perangkat sebagai penerima</string>
+    <string name="home_last_transfer_title">Transfer Terakhir</string>
+    <string name="home_last_transfer_empty_title">Belum ada aktivitas transfer</string>
+    <string name="home_last_transfer_empty_desc">Ringkasan file yang dikirim atau diterima akan muncul di sini setelah modul transfer aktif.</string>
+    <string name="home_discovery_shortcut">Kesiapan Perangkat</string>
+    <string name="home_discovery_shortcut_desc">Periksa arsitektur &amp; status izin jaringan</string>
+    <string name="home_view_history">Lihat Riwayat</string>
+
+    <!-- Sender -->
+    <string name="sender_title">Kirim File</string>
+    <string name="sender_subtitle">Fondasi mode pengirim tanpa internet</string>
+    <string name="sender_status_title">Mode Pengirim • Tahap 1</string>
+    <string name="sender_status_desc">Pemilihan file, penemuan perangkat (NSD/mDNS), dan koneksi TCP lokal belum diaktifkan pada Tahap 1. Halaman ini sudah terhubung dengan status jaringan dan identitas perangkat Anda secara langsung.</string>
+    <string name="sender_checklist_title">Kesiapan Fondasi</string>
+    <string name="sender_check_identity">Identitas perangkat pengirim</string>
+    <string name="sender_check_wifi">Koneksi Wi-Fi lokal</string>
+    <string name="sender_check_discovery">Penemuan perangkat (NSD/mDNS) — Tahap berikutnya</string>
+    <string name="sender_check_transport">Socket TCP lokal — Tahap berikutnya</string>
+    <string name="sender_open_devices">Periksa Kesiapan Perangkat</string>
+    <string name="sender_open_settings">Ubah Nama Perangkat</string>
+
+    <!-- Receiver -->
+    <string name="receiver_title">Terima File</string>
+    <string name="receiver_subtitle">Siarkan layanan NSD lokal di jaringan Wi-Fi</string>
+    <string name="receiver_status_title">Mode Penerima • Tahap 2A</string>
+    <string name="receiver_status_desc">Pendaftaran layanan NSD (_sharelish._tcp.) aktif ketika Anda menyalakan Mode Terima. Server TCP lokal, QR pairing, dan penerimaan file belum diaktifkan pada tahap ini.</string>
+    <string name="receiver_folder_label">Folder Tujuan Tersimpan</string>
+    <string name="receiver_check_storage">Preferensi folder penyimpanan</string>
+    <string name="receiver_check_server">Server penerima TCP — Tahap berikutnya</string>
+    <string name="receiver_check_qr">Pairing QR lokal — Tahap berikutnya</string>
+    <string name="receiver_open_transfer">Lihat Status Sesi Transfer</string>
+    <string name="receiver_open_settings">Atur Folder Tujuan</string>
+
+    <!-- Devices -->
+    <string name="devices_title">Kesiapan Perangkat</string>
+    <string name="devices_subtitle">Fondasi arsitektur penemuan jaringan lokal</string>
+    <string name="devices_empty_title">Penemuan belum diaktifkan</string>
+    <string name="devices_empty_desc">Pada Tahap 1, aplikasi tidak melakukan pemindaian mDNS/NSD maupun menampilkan perangkat simulasi. Kontrak discovery siap ditambahkan pada tahap berikutnya.</string>
+    <string name="devices_architecture_title">Kesiapan Layer Arsitektur</string>
+    <string name="devices_layer_network">NetworkRepository reaktif</string>
+    <string name="devices_layer_discovery">Kontrak DiscoveryService (NSD/mDNS)</string>
+    <string name="devices_layer_session">Kontrak TransferTransport (TCP Socket)</string>
+    <string name="devices_layer_ready">Aktif</string>
+    <string name="devices_layer_planned">Siap Tahap 2</string>
+
+    <!-- Transfer -->
+    <string name="transfer_title">Sesi Transfer</string>
+    <string name="transfer_idle_title">Tidak ada sesi aktif</string>
+    <string name="transfer_idle_desc">Halaman ini disiapkan untuk memantau progres kirim dan terima file secara real-time ketika layanan transfer TCP diaktifkan pada tahap berikutnya.</string>
+    <string name="transfer_back_home">Kembali ke Beranda</string>
+
+    <!-- History -->
+    <string name="history_title">Riwayat Transfer</string>
+    <string name="history_subtitle">Catatan pengiriman &amp; penerimaan lokal</string>
+    <string name="history_empty_title">Belum ada riwayat transfer</string>
+    <string name="history_empty_desc">Belum ada riwayat transfer. Kirim atau terima file dan folder melalui Wi-Fi lokal agar catatannya tersimpan rapi di sini.</string>
+    <string name="history_go_home">Kembali ke Beranda</string>
+    <string name="history_go_send">Buka Mode Kirim</string>
+
+    <!-- Settings -->
+    <string name="settings_title">Pengaturan</string>
+    <string name="settings_subtitle">Identitas perangkat, tema &amp; preferensi</string>
+    <string name="settings_device_section">Identitas Perangkat</string>
+    <string name="settings_device_name_label">Nama Perangkat</string>
+    <string name="settings_device_name_helper">Ditampilkan ke perangkat lain saat berbagi file di jaringan lokal.</string>
+    <string name="settings_device_model_info">Model default Android: %1$s</string>
+    <string name="settings_action_edit_name">Ubah Nama</string>
+    <string name="settings_action_reset_name">Reset ke Default</string>
+    <string name="settings_action_save">Simpan</string>
+    <string name="settings_action_cancel">Batal</string>
+    <string name="settings_device_name_dialog_title">Ubah Nama Perangkat</string>
+    <string name="settings_device_name_placeholder">Contoh: HP Kerja Studio</string>
+    <string name="settings_device_name_saved">Nama perangkat berhasil disimpan</string>
+    <string name="settings_device_name_reset">Nama dikembalikan ke model perangkat</string>
+    <string name="error_device_name_empty">Nama perangkat tidak boleh kosong.</string>
+    <string name="error_device_name_too_long">Nama perangkat maksimal %1$d karakter.</string>
+    <string name="error_device_name_invalid_chars">Nama perangkat mengandung karakter yang tidak didukung.</string>
+    <string name="error_settings_save_failed">Gagal menyimpan pengaturan. Silakan coba lagi.</string>
+
+    <string name="settings_theme_section">Tampilan &amp; Tema</string>
+    <string name="settings_theme_system">Ikuti Sistem</string>
+    <string name="settings_theme_system_desc">Menyesuaikan mode terang atau gelap perangkat</string>
+    <string name="settings_theme_light">Mode Terang</string>
+    <string name="settings_theme_light_desc">Latar putih bersih dengan aksen biru ShareLish</string>
+    <string name="settings_theme_dark">Mode Gelap</string>
+    <string name="settings_theme_dark_desc">Nyaman di mata untuk kondisi minim cahaya</string>
+
+    <string name="settings_storage_section">Folder Penyimpanan</string>
+    <string name="settings_storage_desc">Lokasi penyimpanan default untuk file dan folder yang diterima.</string>
+    <string name="storage_downloads_title">Unduhan</string>
+    <string name="storage_downloads_path">Downloads/ShareLish</string>
+    <string name="storage_documents_title">Dokumen</string>
+    <string name="storage_documents_path">Documents/ShareLish</string>
+    <string name="storage_app_title">Folder Khusus Aplikasi</string>
+    <string name="storage_app_path">Android/data/ShareLish/files</string>
+
+    <string name="settings_permissions_section">Strategi Izin &amp; Jaringan</string>
+    <string name="settings_permissions_summary">ShareLish tidak meminta izin lokasi atau akses penyimpanan luas. File dan folder dipilih langsung melalui pemilih sistem Android.</string>
+    <string name="settings_perm_status_install">Otomatis</string>
+    <string name="settings_perm_status_future">Android 13+</string>
+    <string name="settings_perm_internet_desc">Digunakan untuk koneksi lokal antar perangkat di jaringan Wi-Fi</string>
+    <string name="settings_perm_network_state_desc">Memantau konektivitas jaringan lokal secara otomatis</string>
+    <string name="settings_perm_wifi_state_desc">Memeriksa ketersediaan koneksi Wi-Fi lokal</string>
+    <string name="settings_perm_multicast_desc">Membantu menemukan perangkat ShareLish di jaringan lokal</string>
+    <string name="settings_perm_nearby_desc">Khusus Android 13+ tanpa akses lokasi (flag neverForLocation)</string>
+
+    <string name="settings_about_section">Tentang ShareLish</string>
+    <string name="settings_version_label">Versi %1$s</string>
+    <string name="settings_about_desc">Berbagi file antarperangkat Android melalui Wi-Fi lokal tanpa ketergantungan internet.</string>
+
+    <!-- Receiver NSD (Stage 2A) -->
+    <string name="receiver_mode_title">Mode Terima (NSD Lokal)</string>
+    <string name="receiver_mode_on_label">Aktif • Mengumumkan layanan lokal</string>
+    <string name="receiver_mode_off_label">Tidak menerima</string>
+    <string name="receiver_action_start">Aktifkan Mode Terima</string>
+    <string name="receiver_action_stop">Nonaktifkan</string>
+    <string name="receiver_action_retry">Coba Lagi</string>
+    <string name="receiver_nsd_section_title">Status Pendaftaran NSD</string>
+    <string name="receiver_nsd_inactive_title">Tidak aktif</string>
+    <string name="receiver_nsd_inactive_desc">Aktifkan Mode Terima untuk mendaftarkan perangkat ini melalui mDNS/DNS-SD di jaringan Wi-Fi lokal.</string>
+    <string name="receiver_nsd_preparing_title">Menyiapkan layanan…</string>
+    <string name="receiver_nsd_preparing_desc">Mengalokasikan port dinamis dan mendaftarkan layanan %1$s ke jaringan lokal.</string>
+    <string name="receiver_nsd_ready_title">Siap ditemukan</string>
+    <string name="receiver_nsd_ready_desc">Layanan NSD telah terdaftar di jaringan lokal. Pengujian penemuan antarperangkat memerlukan dua perangkat Android nyata.</string>
+    <string name="receiver_nsd_network_lost_title">Koneksi jaringan terputus</string>
+    <string name="receiver_nsd_network_lost_wifi_desc">Hubungkan kembali ke Wi-Fi lokal. Pendaftaran layanan akan dicoba ulang secara otomatis.</string>
+    <string name="receiver_nsd_network_lost_non_wifi_desc">Perangkat sedang tidak terhubung ke Wi-Fi. Gunakan jaringan Wi-Fi lokal agar layanan NSD dapat diumumkan.</string>
+    <string name="receiver_nsd_failed_title">Gagal mendaftarkan layanan</string>
+    <string name="receiver_nsd_failed_hint">Catatan: Beberapa hotspot atau router dapat membatasi multicast mDNS/NSD.</string>
+    <string name="receiver_nsd_renamed_notice">Nama layanan disesuaikan otomatis menjadi “%1$s” karena terjadi konflik nama di jaringan lokal.</string>
+    <string name="receiver_nsd_meta_service_name">Nama Layanan</string>
+    <string name="receiver_nsd_meta_service_type">Tipe Layanan</string>
+    <string name="receiver_nsd_meta_port">Port Lokal (Dinamis)</string>
+    <string name="receiver_nsd_meta_protocol">Versi Protokol</string>
+    <string name="receiver_nsd_meta_device_id">ID Perangkat Acak</string>
+    <string name="receiver_stage2a_notice_title">Mode Penerima • Tahap 2A</string>
+    <string name="receiver_stage2a_notice_desc">Pendaftaran layanan NSD (_sharelish._tcp.) sudah aktif dan nyata. Server TCP transfer, QR pairing, dan penerimaan file baru dimulai pada Tahap 3.</string>
+    <string name="receiver_check_nsd">Pendaftaran layanan NSD (_sharelish._tcp.)</string>
+    <string name="receiver_check_nsd_active">Terdaftar</string>
+    <string name="receiver_check_nsd_inactive">Belum aktif</string>
+    <string name="devices_layer_nsd_advertise">Publikasi layanan penerima lokal</string>
+    <string name="devices_layer_nsd_discovery">Pencarian perangkat terdekat</string>
+
+    <!-- Sender Discovery (Stage 2B) -->
+    <string name="sender_stage2b_notice_title">Mode Pengirim • Tahap 2B</string>
+    <string name="sender_stage2b_notice_desc">Penemuan perangkat ShareLish (_sharelish._tcp.) berjalan nyata saat halaman ini dibuka. Koneksi TCP otomatis dan pengiriman file belum diaktifkan (Tahap 3).</string>
+    <string name="sender_discovery_section_title">Perangkat Terdekat</string>
+    <string name="sender_action_refresh">Muat Ulang</string>
+    <string name="sender_discovery_searching">Mencari perangkat ShareLish di Wi-Fi lokal…</string>
+    <string name="sender_discovery_resolving">Mendeteksi kesiapan %1$d layanan…</string>
+    <string name="sender_discovery_inactive">Pencarian perangkat belum aktif.</string>
+    <string name="sender_discovery_offline_title">Wi-Fi lokal tidak tersedia</string>
+    <string name="sender_discovery_offline_desc">Hubungkan ke jaringan Wi-Fi lokal untuk memindai perangkat ShareLish di sekitar Anda. Pencarian akan dimulai ulang otomatis saat terhubung.</string>
+    <string name="sender_discovery_non_wifi_desc">Terhubung ke jaringan non-Wi-Fi. Gunakan Wi-Fi lokal atau hotspot yang sama agar perangkat dapat ditemukan.</string>
+    <string name="sender_discovery_failed_title">Gagal memindai perangkat</string>
+    <string name="sender_discovery_empty_title">Belum ada perangkat ditemukan</string>
+    <string name="sender_discovery_empty_desc">Pastikan perangkat penerima berada di Wi-Fi atau hotspot yang sama dan sudah mengaktifkan Mode Terima.</string>
+    <string name="sender_device_online">Online</string>
+    <string name="sender_device_ready">Siap menerima</string>
+    <string name="sender_device_count">%1$d perangkat terdeteksi</string>
+    <string name="sender_check_discovery_active">Penemuan perangkat (NSD/mDNS)</string>
+    <string name="sender_check_discovery_scanning">Memindai</string>
+    <string name="sender_check_discovery_idle">Menunggu Wi-Fi</string>
+
+    <!-- Accessibility Content Descriptions -->
+    <string name="cd_sharelish_logo">Logo ShareLish</string>
+    <string name="cd_empty_history_illustration">Ilustrasi riwayat transfer kosong</string>
+    <string name="cd_wifi_status_icon">Indikator status Wi-Fi</string>
+    <string name="cd_local_network_icon">Indikator status jaringan lokal</string>
+    <string name="cd_device_icon">Ikon perangkat</string>
+    <string name="cd_nsd_status_icon">Indikator status pendaftaran layanan NSD</string>
+    <string name="cd_refresh_discovery">Muat ulang pencarian perangkat</string>
+
+    <!-- TCP Connection Foundation (Stage 3A) -->
+    <string name="conn_state_idle">Tidak ada sesi aktif</string>
+    <string name="conn_state_connecting">Menghubungkan…</string>
+    <string name="conn_state_awaiting_approval_sender">Menunggu persetujuan</string>
+    <string name="conn_state_awaiting_approval_receiver">Permintaan koneksi masuk</string>
+    <string name="conn_state_connected">Terhubung</string>
+    <string name="conn_state_rejected">Ditolak</string>
+    <string name="conn_state_failed">Gagal</string>
+    <string name="conn_state_disconnected">Terputus</string>
+    <string name="conn_state_cancelled">Dibatalkan</string>
+
+    <string name="conn_action_connect">Hubungkan</string>
+    <string name="conn_action_approve">Setujui</string>
+    <string name="conn_action_reject">Tolak</string>
+    <string name="conn_action_cancel">Batalkan</string>
+    <string name="conn_action_disconnect">Putuskan Koneksi</string>
+    <string name="conn_action_open_session">Lihat Sesi</string>
+
+    <string name="conn_connecting_desc">Membuka koneksi TCP lokal dan memulai handshake dengan %1$s.</string>
+    <string name="conn_awaiting_sender_desc">Menunggu konfirmasi pengguna di %1$s sebelum sesi diaktifkan.</string>
+    <string name="conn_awaiting_receiver_desc">%1$s ingin membuka sesi ShareLish dengan perangkat ini.</string>
+    <string name="conn_connected_desc">Sesi TCP lokal telah terautentikasi. Transfer payload file akan diaktifkan pada tahap berikutnya.</string>
+    <string name="conn_rejected_desc">Koneksi dengan %1$s ditolak. (%2$s)</string>
+    <string name="conn_failed_desc">Gagal terhubung dengan %1$s. %2$s</string>
+    <string name="conn_disconnected_desc">Sesi dengan %1$s telah berakhir. %2$s</string>
+    <string name="conn_cancelled_desc">Permintaan koneksi ke %1$s telah dibatalkan.</string>
+
+    <string name="conn_meta_peer">Perangkat Lawan</string>
+    <string name="conn_meta_role">Peran</string>
+    <string name="conn_meta_role_sender">Pengirim</string>
+    <string name="conn_meta_role_receiver">Penerima</string>
+    <string name="conn_meta_protocol">Protokol</string>
+    <string name="conn_meta_fingerprint">Sidik Jari Sesi</string>
+    <string name="conn_meta_transport">Keamanan Transport</string>
+    <string name="conn_tls_not_active">Transport TCP lokal aktif • Enkripsi TLS belum diaktifkan</string>
+    <string name="conn_tls_active">Terenkripsi TLS</string>
+    <string name="conn_no_file_transfer_note">Tahap 3A hanya membangun dan memverifikasi sesi koneksi. Belum ada file yang dikirim atau ditulis ke penyimpanan.</string>
+
+    <string name="conn_failure_refused">Koneksi ditolak oleh perangkat tujuan.</string>
+    <string name="conn_failure_timeout">Waktu tunggu koneksi atau persetujuan habis.</string>
+    <string name="conn_failure_unreachable">Perangkat tujuan tidak dapat dijangkau di jaringan lokal.</string>
+    <string name="conn_failure_protocol">Versi atau format protokol tidak kompatibel.</string>
+    <string name="conn_failure_auth">Verifikasi autentikasi sesi gagal.</string>
+    <string name="conn_failure_duplicate">Sesi dengan perangkat ini sudah aktif.</string>
+    <string name="conn_failure_rate_limited">Terlalu banyak permintaan. Tunggu sebentar lalu coba lagi.</string>
+    <string name="conn_failure_server_full">Perangkat penerima sedang melayani sesi penuh.</string>
+    <string name="conn_failure_bind">Server TCP lokal gagal dijalankan.</string>
+    <string name="conn_failure_network">Jaringan Wi-Fi lokal tidak tersedia.</string>
+    <string name="conn_failure_io">Terjadi gangguan komunikasi jaringan lokal.</string>
+
+    <string name="receiver_tcp_server_label">Server TCP Lokal</string>
+    <string name="receiver_tcp_server_stopped">Tidak aktif</string>
+    <string name="receiver_tcp_server_starting">Menyiapkan…</string>
+    <string name="receiver_tcp_server_listening">Aktif • Siap menerima</string>
+    <string name="receiver_tcp_server_failed">Gagal dijalankan</string>
+    <string name="receiver_incoming_title">Permintaan Koneksi Masuk</string>
+    <string name="receiver_incoming_desc">Perangkat %1$s meminta izin untuk membuka sesi ShareLish. Tidak ada file yang akan ditulis sebelum Anda menyetujui.</string>
+    <string name="receiver_stage3a_notice_title">Mode Penerima • Tahap 3A</string>
+    <string name="receiver_stage3a_notice_desc">Server TCP lokal aktif terlebih dahulu sebelum layanan NSD diiklankan. Anda harus menyetujui setiap permintaan masuk. Pengiriman file dan enkripsi TLS dijadwalkan pada tahap berikutnya.</string>
+    <string name="receiver_check_server_active">Server penerima TCP</string>
+    <string name="receiver_check_server_listening">Aktif</string>
+    <string name="receiver_check_server_inactive">Berhenti</string>
+
+    <string name="sender_stage3a_notice_title">Siap Mengirim File &amp; Folder</string>
+    <string name="sender_stage3a_notice_desc">Pilih perangkat terdekat lalu ketuk Hubungkan. Setelah penerima menyetujui, Anda dapat memilih file atau folder untuk dikirim.</string>
+    <string name="sender_check_transport_active">Koneksi lokal terenkripsi</string>
+    <string name="sender_check_transport_ready">Siap menghubungkan</string>
+    <string name="sender_connect_busy">Sedang sibuk</string>
+
+    <string name="devices_layer_tcp_active">Koneksi lokal antar perangkat</string>
+    <string name="devices_layer_file_transfer">Transfer file &amp; keamanan</string>
+    <string name="devices_layer_next">Siap</string>
+    <string name="devices_stage3a_title">Fondasi Koneksi TCP Aktif</string>
+    <string name="devices_stage3a_desc">Layanan NSD dan koneksi TCP lokal berprotokol biner sudah aktif. Alamat IP dan port mentah disembunyikan dari tampilan demi keamanan dan kenyamanan.</string>
+
+    <string name="cd_connection_status_icon">Indikator status koneksi TCP</string>
+    <string name="cd_security_notice_icon">Informasi keamanan transport</string>
+
+    <!-- Real File Transfer (Stage 3B) -->
+    <string name="transfer_pick_files">Pilih File</string>
+    <string name="transfer_add_more_files">Tambah File</string>
+    <string name="transfer_send_now">Kirim %1$d File</string>
+    <string name="transfer_clear_files">Kosongkan</string>
+    <string name="transfer_selected_header">File Dipilih (%1$d • %2$s)</string>
+    <string name="transfer_selected_empty">Pilih satu atau banyak file dari semua format melalui pemilih sistem Android.</string>
+    <string name="transfer_receiver_waiting_title">Siap menerima file</string>
+    <string name="transfer_receiver_waiting_desc">Menunggu pengirim mengirim daftar file. Anda akan diminta menyetujui sebelum data ditulis ke penyimpanan.</string>
+
+    <string name="transfer_manifest_incoming_title">Persetujuan Daftar File</string>
+    <string name="transfer_manifest_incoming_desc">%1$s ingin mengirim %2$d file (total %3$s). Periksa daftar sebelum menyetujui penulisan.</string>
+    <string name="transfer_manifest_outgoing_title">Menunggu persetujuan file</string>
+    <string name="transfer_manifest_outgoing_desc">Menunggu %1$s menyetujui daftar %2$d file (%3$s).</string>
+    <string name="transfer_manifest_preparing">Menyiapkan daftar file…</string>
+    <string name="transfer_storage_insufficient">Kapasitas penyimpanan tidak cukup (tersedia %1$s).</string>
+    <string name="transfer_storage_ok">Ruang penyimpanan tersedia: %1$s</string>
+
+    <string name="transfer_dup_policy_title">Jika nama file sudah ada</string>
+    <string name="transfer_dup_rename">Ganti nama otomatis</string>
+    <string name="transfer_dup_skip">Lewati file lama</string>
+    <string name="transfer_dup_overwrite">Timpa file lama</string>
+
+    <string name="transfer_progress_sending">Mengirim file…</string>
+    <string name="transfer_progress_receiving">Menerima file…</string>
+    <string name="transfer_progress_verifying">Memverifikasi integritas SHA-256…</string>
+    <string name="transfer_progress_file_counter">File %1$d dari %2$d</string>
+    <string name="transfer_progress_speed">%1$.2f MB/s</string>
+    <string name="transfer_progress_eta_sec">Estimasi %1$d dtk</string>
+    <string name="transfer_progress_eta_min">Estimasi %1$d mnt %2$d dtk</string>
+    <string name="transfer_progress_eta_calc">Menghitung estimasi…</string>
+
+    <string name="transfer_file_status_pending">Menunggu</string>
+    <string name="transfer_file_status_active">Berjalan</string>
+    <string name="transfer_file_status_verifying">Verifikasi</string>
+    <string name="transfer_file_status_verified">Terverifikasi</string>
+    <string name="transfer_file_status_skipped">Dilewati</string>
+    <string name="transfer_file_status_failed">Gagal</string>
+    <string name="transfer_file_status_cancelled">Dibatalkan</string>
+
+    <string name="transfer_completed_sent_title">Semua file terkirim &amp; terverifikasi</string>
+    <string name="transfer_completed_received_title">Semua file diterima &amp; terverifikasi</string>
+    <string name="transfer_completed_summary">%1$d file • %2$s • %3$.1f dtk</string>
+    <string name="transfer_completed_no_auto_open">Demi keamanan, file tidak dibuka atau dijalankan otomatis.</string>
+    <string name="transfer_send_again">Pilih &amp; Kirim File Lagi</string>
+
+    <string name="transfer_rejected_title">Transfer ditolak</string>
+    <string name="transfer_cancelled_title">Transfer dibatalkan</string>
+    <string name="transfer_failed_title">Transfer gagal</string>
+    <string name="transfer_cleanup_notice">File sementara yang belum selesai atau gagal verifikasi telah dibersihkan.</string>
+    <string name="transfer_background_notice">Transfer tetap berjalan di latar belakang melalui layanan foreground selama sesi aktif. Jika proses aplikasi dihentikan paksa oleh sistem, transfer ditandai terputus dan file sementara dibersihkan.</string>
+    <string name="transfer_tls_honest_note">Transport TCP lokal (SHA-256 terverifikasi) • Enkripsi TLS belum diaktifkan</string>
+
+    <string name="receiver_incoming_transfer_title">Daftar File Masuk</string>
+    <string name="receiver_incoming_transfer_desc">%1$s mengirim %2$d file (%3$s). Ketuk untuk meninjau &amp; menyetujui.</string>
+    <string name="receiver_review_transfer">Tinjau File</string>
+
+    <string name="devices_layer_streaming_active">Pengiriman file bertahap &amp; verifikasi SHA-256</string>
+    <string name="devices_layer_tls_bg">Enkripsi, Transfer Folder &amp; Resume</string>
+    <string name="devices_stage3b_title">Engine Transfer File Aktif</string>
+    <string name="devices_stage3b_desc">Pemilihan banyak file (SAF), streaming bertahap, verifikasi SHA-256, serta persetujuan penerima sudah aktif tanpa alamat IP/port di UI.</string>
+
+    <string name="cd_remove_selected_file">Hapus file dari daftar</string>
+
+    <!-- TLS Encryption & Peer Verification (Stage 3C) -->
+    <string name="tls_state_securing">Mengamankan koneksi…</string>
+    <string name="tls_state_securing_desc">Menjalankan handshake TLS 1.2/1.3 dan memverifikasi sertifikat X.509 perangkat %1$s.</string>
+    <string name="tls_state_awaiting_code">Menunggu verifikasi kode</string>
+    <string name="tls_state_awaiting_code_desc">Bandingkan kode 6 digit ini dengan layar %1$s sebelum menyetujui koneksi.</string>
+    <string name="tls_code_label">Kode Verifikasi Keamanan</string>
+    <string name="tls_cert_fingerprint_label">Fingerprint Sertifikat (SHA-256)</string>
+    <string name="tls_fingerprint_changed_warning">Peringatan: Sertifikat perangkat ini berubah sejak koneksi terakhir. Verifikasi ulang kode wajib dilakukan sebelum mempercayai.</string>
+    <string name="tls_action_code_match">Kode Cocok &amp; Setujui</string>
+    <string name="tls_action_code_mismatch">Tidak Cocok / Tolak</string>
+    <string name="tls_banner_encrypted">Koneksi terenkripsi (%1$s) • Identitas sertifikat terverifikasi</string>
+    <string name="tls_meta_protocol">Versi TLS</string>
+    <string name="tls_meta_cipher">Cipher Suite</string>
+    <string name="tls_meta_cert_fp">Fingerprint Sertifikat</string>
+
+    <string name="conn_failure_tls_handshake">Handshake TLS gagal. Koneksi ditolak tanpa fallback plaintext.</string>
+    <string name="conn_failure_cert_invalid">Sertifikat perangkat tidak valid atau tanda tangannya rusak.</string>
+    <string name="conn_failure_cert_expired">Sertifikat perangkat sudah kedaluwarsa.</string>
+    <string name="conn_failure_untrusted_peer">Perangkat lawan belum dipercaya.</string>
+    <string name="conn_failure_fingerprint_changed">Fingerprint sertifikat perangkat berubah. Verifikasi ulang diperlukan.</string>
+    <string name="conn_failure_verification_rejected">Verifikasi kode keamanan ditolak.</string>
+    <string name="conn_failure_session_replay">Permintaan sesi duplikat/replay ditolak.</string>
+
+    <string name="receiver_incoming_tls_badge">TLS terverifikasi • %1$s</string>
+    <string name="receiver_incoming_code_title">Verifikasi Perangkat Pertama Kali</string>
+    <string name="receiver_incoming_fingerprint_changed_title">Sertifikat Perangkat Berubah</string>
+    <string name="receiver_stage3c_notice_title">Siap Menerima Secara Aman</string>
+    <string name="receiver_stage3c_notice_desc">Koneksi dienkripsi langsung antar perangkat tanpa internet. Pada koneksi pertama atau saat sertifikat berubah, bandingkan kode keamanan 6 digit sebelum menyetujui.</string>
+
+    <string name="devices_layer_tls_active">Enkripsi aman &amp; verifikasi kode 6 digit</string>
+    <string name="devices_layer_future_stage">Transfer folder, antrean, resume &amp; latar belakang</string>
+    <string name="devices_stage3c_title">Koneksi Lokal Terenkripsi Aktif</string>
+    <string name="devices_stage3c_desc">Seluruh metadata, persetujuan, file, dan folder dikirim melalui koneksi lokal terenkripsi dengan verifikasi integritas otomatis.</string>
+
+    <!-- Background Transfer & Foreground Service (Stage 3D) -->
+    <string name="notif_channel_ongoing_name">Progres Transfer Aktif</string>
+    <string name="notif_channel_ongoing_desc">Menampilkan status pengiriman atau penerimaan file ShareLish di latar belakang.</string>
+    <string name="notif_channel_summary_name">Ringkasan Transfer</string>
+    <string name="notif_channel_summary_desc">Memberi tahu ketika transfer file ShareLish selesai, dibatalkan, atau gagal.</string>
+    <string name="notif_action_cancel_transfer">Batal Transfer</string>
+
+    <string name="home_active_transfer_title">Transfer sedang berjalan</string>
+    <string name="home_active_transfer_open">Buka Detail</string>
+    <string name="home_active_transfer_cancel">Batalkan</string>
+    <string name="home_active_transfer_sending">Mengirim ke %1$s</string>
+    <string name="home_active_transfer_receiving">Menerima dari %1$s</string>
+    <string name="home_active_transfer_verifying">Memverifikasi SHA-256 (%1$s)</string>
+    <string name="home_active_transfer_preparing">Menyiapkan daftar file…</string>
+    <string name="home_active_transfer_waiting">Menunggu persetujuan (%1$s)</string>
+
+    <string name="history_status_completed">Selesai</string>
+    <string name="history_status_failed">Gagal</string>
+    <string name="history_status_cancelled">Dibatalkan</string>
+    <string name="history_status_resumable">Dapat dilanjutkan</string>
+    <string name="history_direction_sent">Dikirim ke %1$s</string>
+    <string name="history_direction_received">Diterima dari %1$s</string>
+
+    <!-- Resumable Transfer & Recovery (Stage 4B) -->
+    <string name="resume_section_title">Transfer Terputus</string>
+    <string name="resume_wifi_hint">Pastikan kedua perangkat kembali terhubung ke Wi-Fi lokal yang sama untuk melanjutkan transfer.</string>
+    <string name="resume_action_continue">Lanjutkan</string>
+    <string name="resume_action_delete">Hapus Transfer</string>
+    <string name="resume_delete_dialog_title">Hapus transfer terputus?</string>
+    <string name="resume_delete_dialog_desc">Catatan resume dan file sementara (.part) untuk “%1$s” akan dihapus permanen. File yang sudah selesai tidak terpengaruh.</string>
+    <string name="resume_delete_confirm">Hapus</string>
+    <string name="resume_status_waiting_reconnect">Menunggu koneksi ulang</string>
+    <string name="resume_status_checking_files">Memeriksa file</string>
+    <string name="resume_status_verifying_chunks">Memverifikasi bagian sebelumnya</string>
+    <string name="resume_status_resuming">Melanjutkan transfer</string>
+    <string name="resume_status_verifying_final">Memverifikasi file akhir</string>
+    <string name="resume_status_completed">Selesai</string>
+    <string name="resume_status_invalid">Resume tidak valid</string>
+    <string name="resume_status_failed">Gagal</string>
+    <string name="resume_verified_progress">%1$d%% terverifikasi (%2$s / %3$s)</string>
+
+    <!-- Trusted Device Management (Stage 4D) -->
+    <string name="trusted_devices_title">Perangkat Tepercaya</string>
+    <string name="trusted_devices_subtitle">Registry sertifikat mutual TLS terverifikasi</string>
+    <string name="trusted_devices_entry_title">Perangkat Tepercaya</string>
+    <string name="trusted_devices_entry_desc">Kelola identitas sertifikat, ubah label lokal, atau cabut kepercayaan perangkat.</string>
+    <string name="trusted_devices_entry_count">%1$d perangkat tersimpan</string>
+    <string name="trusted_devices_entry_action">Kelola</string>
+    <string name="trusted_devices_summary_title">Ringkasan Keamanan</string>
+    <string name="trusted_devices_summary_count">%1$d perangkat tepercaya</string>
+    <string name="trusted_devices_summary_reverify">%1$d perlu verifikasi ulang</string>
+    <string name="trusted_devices_summary_note">Hanya ID perangkat, label tampilan, waktu koneksi, dan fingerprint SHA-256 sertifikat yang disimpan. Private key, token sesi, dan IP tidak pernah disimpan.</string>
+    <string name="trusted_devices_empty_title">Belum ada perangkat tepercaya</string>
+    <string name="trusted_devices_empty_desc">Perangkat akan muncul di sini setelah Anda menyelesaikan verifikasi kode keamanan 6 digit pada koneksi mutual TLS pertama.</string>
+    <string name="trusted_devices_status_trusted">Tepercaya</string>
+    <string name="trusted_devices_status_reverify">Perlu Verifikasi Ulang</string>
+    <string name="trusted_devices_active_badge">Sesi aktif</string>
+    <string name="trusted_devices_reported_name">Nama perangkat: %1$s</string>
+    <string name="trusted_devices_first_trusted">Pertama dipercaya: %1$s</string>
+    <string name="trusted_devices_last_connected">Terakhir terhubung: %1$s</string>
+    <string name="trusted_devices_detail_title">Detail Identitas Perangkat</string>
+    <string name="trusted_devices_detail_device_id">Device ID</string>
+    <string name="trusted_devices_detail_peer_name">Nama yang dilaporkan perangkat</string>
+    <string name="trusted_devices_detail_local_label">Label tampilan lokal</string>
+    <string name="trusted_devices_detail_local_label_empty">Belum diatur</string>
+    <string name="trusted_devices_detail_fingerprint">Fingerprint Sertifikat (SHA-256)</string>
+    <string name="trusted_devices_detail_new_fingerprint">Fingerprint Baru (Belum Dipercaya)</string>
+    <string name="trusted_devices_detail_status">Status Kepercayaan</string>
+    <string name="trusted_devices_detail_first_trusted">Pertama Dipercaya</string>
+    <string name="trusted_devices_detail_last_connected">Terakhir Terhubung</string>
+    <string name="trusted_devices_detail_reverify_warning">Sertifikat perangkat ini berubah. Kepercayaan lama tidak digunakan. Koneksi berikutnya wajib melewati verifikasi kode 6 digit baru.</string>
+    <string name="trusted_devices_action_rename">Ubah Label Lokal</string>
+    <string name="trusted_devices_action_revoke">Cabut Kepercayaan</string>
+    <string name="trusted_devices_action_clear_all">Hapus Semua</string>
+    <string name="trusted_devices_action_close">Tutup</string>
+    <string name="trusted_devices_rename_title">Ubah Label Tampilan Lokal</string>
+    <string name="trusted_devices_rename_hint">Label lokal (opsional)</string>
+    <string name="trusted_devices_rename_note">Mengganti label hanya mengubah tampilan di perangkat ini dan tidak mengubah identitas kriptografis perangkat lawan. Kosongkan untuk memakai nama asli perangkat.</string>
+    <string name="trusted_devices_rename_save">Simpan</string>
+    <string name="trusted_devices_revoke_title">Cabut kepercayaan perangkat?</string>
+    <string name="trusted_devices_revoke_desc">“%1$s” harus melalui verifikasi kode keamanan 6 digit baru sebelum dapat terhubung lagi. File hasil transfer yang sudah selesai dan riwayat tidak terkait tetap aman.</string>
+    <string name="trusted_devices_revoke_desc_active">“%1$s” sedang terhubung. Sesi aktif akan dihentikan segera dan perangkat harus diverifikasi ulang untuk terhubung kembali. File yang sudah terverifikasi tetap aman.</string>
+    <string name="trusted_devices_revoke_confirm">Cabut</string>
+    <string name="trusted_devices_clear_all_title">Hapus semua perangkat tepercaya?</string>
+    <string name="trusted_devices_clear_all_desc">Seluruh %1$d entri kepercayaan akan dihapus, sesi aktif (jika ada) akan dihentikan, dan semua perangkat wajib diverifikasi ulang pada koneksi berikutnya. File hasil transfer dan riwayat tidak terkait tidak dihapus.</string>
+    <string name="trusted_devices_clear_all_confirm">Hapus Semua</string>
+    <string name="trusted_devices_feedback_label_saved">Label lokal perangkat disimpan.</string>
+    <string name="trusted_devices_feedback_label_cleared">Label lokal dikosongkan.</string>
+    <string name="trusted_devices_feedback_revoked">Kepercayaan perangkat dicabut.</string>
+    <string name="trusted_devices_feedback_revoked_disconnected">Kepercayaan dicabut dan sesi aktif dihentikan.</string>
+    <string name="trusted_devices_feedback_cleared">Semua perangkat tepercaya dihapus.</string>
+    <string name="trusted_devices_feedback_cleared_disconnected">Semua perangkat tepercaya dihapus dan sesi aktif dihentikan.</string>
+    <string name="tls_cert_fp_old_label">Fingerprint Lama</string>
+    <string name="tls_cert_fp_new_label">Fingerprint Baru</string>
+    <string name="cd_clear_all_trusted">Hapus semua perangkat tepercaya</string>
+    <string name="cd_trusted_device_icon">Ikon perangkat tepercaya</string>
+
+    <!-- Debug Diagnostic Export (Stage 5A - DEBUG build only) -->
+    <string name="settings_diagnostics_title">Diagnostik Pengujian (Debug)</string>
+    <string name="settings_diagnostics_desc">Mencatat tahapan koneksi, TLS, autentikasi, transfer, verifikasi, dan pemulihan secara lokal di memori. Tidak mencatat private key, token sesi, password, isi file, IP, atau port.</string>
+    <string name="settings_diagnostics_count">%1$d catatan sesi tersedia</string>
+    <string name="settings_diagnostics_export">Ekspor Laporan</string>
+    <string name="settings_diagnostics_clear">Bersihkan Log</string>
+    <string name="settings_diagnostics_cleared">Catatan diagnostik dibersihkan.</string>
+    <string name="settings_diagnostics_share_title">Bagikan laporan diagnostik ShareLish</string>
+    <string name="settings_diagnostics_share_unavailable">Tidak ada aplikasi untuk membagikan laporan teks.</string>
+
+    <!-- Folder Transfer & Transfer Queue (Stage 5B) -->
+    <string name="queue_title">Antrean Transfer</string>
+    <string name="queue_subtitle">Kelola pekerjaan pengiriman dan penerimaan secara berurutan</string>
+    <string name="queue_shortcut_title">Antrean Transfer</string>
+    <string name="queue_shortcut_desc">Pantau transfer aktif, menunggu, jeda, atau gagal</string>
+    <string name="queue_shortcut_counts">%1$d aktif • %2$d menunggu</string>
+    <string name="queue_shortcut_idle">Tidak ada pekerjaan aktif</string>
+    <string name="queue_filter_all">Semua</string>
+    <string name="queue_filter_active">Aktif</string>
+    <string name="queue_filter_waiting">Menunggu</string>
+    <string name="queue_filter_resumable">Dapat Lanjut</string>
+    <string name="queue_filter_completed">Selesai</string>
+    <string name="queue_filter_failed">Gagal</string>
+    <string name="queue_empty_title">Antrean masih kosong</string>
+    <string name="queue_empty_desc">Transfer file atau folder yang ditambahkan akan muncul di sini dan diproses secara aman satu per satu.</string>
+    <string name="queue_status_queued">Menunggu</string>
+    <string name="queue_status_preparing">Menyiapkan</string>
+    <string name="queue_status_waiting_connection">Menunggu Koneksi</string>
+    <string name="queue_status_waiting_approval">Menunggu Persetujuan</string>
+    <string name="queue_status_transferring">Mentransfer</string>
+    <string name="queue_status_paused">Dijeda</string>
+    <string name="queue_status_resumable">Dapat Dilanjutkan</string>
+    <string name="queue_status_verifying">Memverifikasi</string>
+    <string name="queue_status_completed">Selesai</string>
+    <string name="queue_status_failed">Gagal</string>
+    <string name="queue_status_cancelled">Dibatalkan</string>
+    <string name="queue_type_folder">Folder</string>
+    <string name="queue_type_files">File</string>
+    <string name="queue_direction_send">Kirim</string>
+    <string name="queue_direction_receive">Terima</string>
+    <string name="queue_items_progress">%1$d / %2$d item • %3$d%%</string>
+    <string name="queue_pause_requested">Akan dijeda setelah file saat ini selesai…</string>
+    <string name="queue_action_pause">Jeda</string>
+    <string name="queue_action_resume">Lanjutkan</string>
+    <string name="queue_action_retry">Coba Lagi</string>
+    <string name="queue_action_cancel">Batalkan</string>
+    <string name="queue_action_delete">Hapus</string>
+    <string name="queue_action_clear_completed">Hapus Selesai</string>
+    <string name="queue_delete_dialog_title">Hapus dari antrean?</string>
+    <string name="queue_delete_dialog_desc">Catatan antrean untuk “%1$s” akan dihapus. File yang sudah terverifikasi di penyimpanan tetap aman.</string>
+    <string name="queue_delete_confirm">Hapus</string>
+    <string name="queue_corruption_notice">Snapshot antrean sebelumnya rusak dan telah direset secara aman tanpa menandai transfer selesai.</string>
+    <string name="transfer_pick_folder">Pilih Folder</string>
+    <string name="transfer_open_queue">Lihat Antrean</string>
+    <string name="transfer_folder_summary_title">Ringkasan Folder</string>
+    <string name="transfer_folder_summary_stats">%1$d file • %2$d subfolder • %3$s</string>
+    <string name="transfer_folder_unreadable_warning">%1$d item tidak dapat dibaca dan akan dilewati.</string>
+    <string name="transfer_folder_skipped_warning">%1$d item virtual/symlink dilewati demi keamanan.</string>
+    <string name="transfer_folder_enqueue">Tambahkan ke Antrean</string>
+    <string name="transfer_folder_enqueued_msg">Folder “%1$s” ditambahkan ke antrean transfer.</string>
+    <string name="transfer_folder_permission_revoked">Izin akses folder dicabut. Pilih ulang folder sumber.</string>
+    <string name="transfer_folder_scanning">Memindai isi folder…</string>
+    <string name="transfer_folder_clear">Batal</string>
+    <string name="cd_queue_icon">Ikon antrean transfer</string>
+    <string name="cd_clear_completed_queue">Hapus pekerjaan selesai dari antrean</string>
+</resources>
+

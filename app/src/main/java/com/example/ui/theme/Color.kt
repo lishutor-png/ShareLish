@@ -1,0 +1,41 @@
+package com.example.ui.theme
+
+import androidx.compose.ui.graphics.Color
+
+// ShareLish Brand Palette (exact specification)
+val ShareLishBlue = Color(0xFF0095D9)
+val ShareLishBlueDeep = Color(0xFF0076AD)
+val ShareLishBlueBright = Color(0xFF4CC3F7)
+val ShareLishSurfaceIce = Color(0xFFEAF6FC)
+val ShareLishSurfaceIceAlt = Color(0xFFD9EEF8)
+val ShareLishWhite = Color(0xFFFFFFFF)
+val ShareLishInk = Color(0xFF183344)
+val ShareLishInkMuted = Color(0xFF445F70)
+val ShareLishOutlineLight = Color(0xFFC5DCE8)
+val ShareLishOutlineVariantLight = Color(0xFFDAEBF4)
+
+// Semantic status colors (light)
+val StatusConnectedLight = Color(0xFF0F8A5F)
+val StatusConnectedContainerLight = Color(0xFFE2F5EE)
+val StatusDisconnectedLight = Color(0xFFB35326)
+val StatusDisconnectedContainerLight = Color(0xFFFCEEE6)
+val StatusErrorLight = Color(0xFFBA1A1A)
+val StatusErrorContainerLight = Color(0xFFFFDAD6)
+
+// Harmonized Dark Palette (deep oceanic slate — never pure black)
+val ShareLishDarkBackground = Color(0xFF0D1B24)
+val ShareLishDarkSurface = Color(0xFF132633)
+val ShareLishDarkSurfaceHigh = Color(0xFF1A3343)
+val ShareLishDarkSurfaceHigher = Color(0xFF224052)
+val ShareLishDarkText = Color(0xFFE7F3FA)
+val ShareLishDarkTextMuted = Color(0xFFB0CAD8)
+val ShareLishDarkOutline = Color(0xFF2C4D61)
+val ShareLishDarkOutlineVariant = Color(0xFF213C4C)
+
+// Semantic status colors (dark)
+val StatusConnectedDark = Color(0xFF5BD8A6)
+val StatusConnectedContainerDark = Color(0xFF10372A)
+val StatusDisconnectedDark = Color(0xFFF5A77A)
+val StatusDisconnectedContainerDark = Color(0xFF3E2417)
+val StatusErrorDark = Color(0xFFFFB4AB)
+val StatusErrorContainerDark = Color(0xFF93000A)

@@ -1,0 +1,6 @@
+{
+  "name": "ShareLish",
+  "description": "Aplikasi berbagi file dan folder lokal antarperangkat Android melalui Wi-Fi tanpa internet dengan enkripsi mutual TLS dan antrean transfer.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sharelish_primary">#FF0095D9</color>
+    <color name="sharelish_surface">#FFEAF6FC</color>
+    <color name="sharelish_background">#FFFFFFFF</color>
+    <color name="sharelish_text">#FF183344</color>
+</resources>
