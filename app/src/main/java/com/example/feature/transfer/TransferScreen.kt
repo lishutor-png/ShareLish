@@ -190,8 +190,28 @@ fun TransferScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
+                val isHandshakeInProgress = connectionState is ConnectionState.Connecting ||
+                    connectionState is ConnectionState.SecuringTls ||
+                    connectionState is ConnectionState.AwaitingApproval ||
+                    connectionState is ConnectionState.AwaitingCodeVerification
+                val showTerminalTransfer = !isHandshakeInProgress &&
+                    shouldShowTerminalTransfer(transferState, connectionState)
+
                 when {
-                    // 1. Live active / terminal file transfer states take priority
+                    // 0. Active connection handshake/SAS verification MUST always stay visible
+                    // so a previous peer's terminal transfer card can never mask a new peer.
+                    isHandshakeInProgress -> {
+                        ConnectionFallbackSection(
+                            state = connectionState,
+                            onApproveIncoming = onApproveIncomingConnection,
+                            onRejectIncoming = onRejectIncomingConnection,
+                            onConfirmVerificationCode = onConfirmVerificationCode,
+                            onRejectVerificationCode = onRejectVerificationCode,
+                            onCancelOrDisconnect = onCancelOrDisconnect
+                        )
+                    }
+
+                    // 1. Live active / matching terminal file transfer states take priority
                     transferState is TransferSessionState.PreparingManifest -> {
                         LoadingStatusBlock(
                             title = stringResource(R.string.transfer_manifest_preparing),
@@ -250,7 +270,7 @@ fun TransferScreen(
                         )
                     }
 
-                    transferState is TransferSessionState.Completed -> {
+                    showTerminalTransfer && transferState is TransferSessionState.Completed -> {
                         CompletedTransferCard(
                             state = transferState,
                             canSendAgain = connectionState is ConnectionState.Connected &&
@@ -262,7 +282,7 @@ fun TransferScreen(
                         )
                     }
 
-                    transferState is TransferSessionState.Rejected -> {
+                    showTerminalTransfer && transferState is TransferSessionState.Rejected -> {
                         TerminalTransferCard(
                             icon = Icons.Rounded.Block,
                             accentColor = semantic.disconnected,
@@ -274,7 +294,7 @@ fun TransferScreen(
                         )
                     }
 
-                    transferState is TransferSessionState.Cancelled -> {
+                    showTerminalTransfer && transferState is TransferSessionState.Cancelled -> {
                         TerminalTransferCard(
                             icon = Icons.Rounded.Cancel,
                             accentColor = semantic.mutedText,
@@ -286,7 +306,7 @@ fun TransferScreen(
                         )
                     }
 
-                    transferState is TransferSessionState.Failed -> {
+                    showTerminalTransfer && transferState is TransferSessionState.Failed -> {
                         TerminalTransferCard(
                             icon = Icons.Rounded.ErrorOutline,
                             accentColor = MaterialTheme.colorScheme.error,
@@ -1454,6 +1474,33 @@ private fun failureReasonStringRes(reason: ConnectionFailureReason): Int = when 
     ConnectionFailureReason.FINGERPRINT_CHANGED -> R.string.conn_failure_fingerprint_changed
     ConnectionFailureReason.VERIFICATION_REJECTED -> R.string.conn_failure_verification_rejected
     ConnectionFailureReason.SESSION_REPLAY -> R.string.conn_failure_session_replay
+}
+
+private fun shouldShowTerminalTransfer(
+    transferState: TransferSessionState,
+    connectionState: ConnectionState
+): Boolean {
+    val tPeer = when (transferState) {
+        is TransferSessionState.Completed -> transferState.peerName
+        is TransferSessionState.Rejected -> transferState.peerName
+        is TransferSessionState.Cancelled -> transferState.peerName
+        is TransferSessionState.Failed -> transferState.peerName
+        else -> return false
+    }
+    if (tPeer.isBlank()) return true
+    val cPeer = when (connectionState) {
+        is ConnectionState.Connecting -> connectionState.peerName
+        is ConnectionState.SecuringTls -> connectionState.peerName
+        is ConnectionState.AwaitingApproval -> connectionState.peerName
+        is ConnectionState.AwaitingCodeVerification -> connectionState.peerName
+        is ConnectionState.Connected -> connectionState.session.peerDisplayName
+        is ConnectionState.Rejected -> connectionState.peerName
+        is ConnectionState.Failed -> connectionState.peerName
+        is ConnectionState.Disconnected -> connectionState.peerName
+        is ConnectionState.Cancelled -> connectionState.peerName
+        ConnectionState.Idle -> return true
+    }
+    return tPeer == cPeer
 }
 
 @Composable

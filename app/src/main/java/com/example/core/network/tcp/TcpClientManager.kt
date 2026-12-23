@@ -95,10 +95,17 @@ class TcpClientManager(
         }
     }
 
-    suspend fun disconnectCurrent(sendByeFrame: Boolean = true) {
+    suspend fun disconnectCurrent(
+        sendByeFrame: Boolean = true,
+        asCancelled: Boolean = !sendByeFrame,
+        disconnectReason: String = "Koneksi diakhiri."
+    ) {
         activeJob?.cancel()
         activeJob = null
-        sessionManager.cancelOrDisconnectCurrent(asCancelled = !sendByeFrame)
+        sessionManager.cancelOrDisconnectCurrent(
+            asCancelled = asCancelled,
+            disconnectReason = disconnectReason
+        )
     }
 
     suspend fun shutdown() {
@@ -327,7 +334,19 @@ class TcpClientManager(
                     return
                 }
 
-                ProtocolMessageType.SESSION_APPROVE -> Unit
+                ProtocolMessageType.SESSION_APPROVE -> {
+                    if (decisionFrame.sessionId != sessionId || decisionFrame.deviceId != peerDeviceId) {
+                        sessionManager.finishSessionIfCurrent(
+                            generation,
+                            ConnectionState.Failed(
+                                peerName = peerDisplayName,
+                                reason = ConnectionFailureReason.AUTH_FAILED,
+                                detailMessage = "Respons persetujuan tidak cocok dengan sesi atau perangkat tujuan."
+                            )
+                        )
+                        return
+                    }
+                }
 
                 else -> {
                     sessionManager.finishSessionIfCurrent(
@@ -455,13 +474,16 @@ class TcpClientManager(
             )
 
             val authResult = TransferProtocol.readFrame(input)
-            if (authResult.type != ProtocolMessageType.AUTH_OK) {
+            if (authResult.type != ProtocolMessageType.AUTH_OK ||
+                authResult.sessionId != sessionId ||
+                authResult.deviceId != peerDeviceId
+            ) {
                 sessionManager.finishSessionIfCurrent(
                     generation,
                     ConnectionState.Failed(
                         peerName = peerDisplayName,
                         reason = ConnectionFailureReason.AUTH_FAILED,
-                        detailMessage = "Autentikasi sesi ditolak penerima."
+                        detailMessage = "Autentikasi sesi ditolak penerima atau identitas sesi tidak cocok."
                     )
                 )
                 return
@@ -731,6 +753,7 @@ class TcpClientManager(
 
     private fun tuneSocketForTransfer(socket: Socket) {
         runCatching { socket.tcpNoDelay = true }
+        runCatching { socket.keepAlive = true }
         runCatching { socket.sendBufferSize = SOCKET_BUFFER_SIZE_BYTES }
         runCatching { socket.receiveBufferSize = SOCKET_BUFFER_SIZE_BYTES }
     }

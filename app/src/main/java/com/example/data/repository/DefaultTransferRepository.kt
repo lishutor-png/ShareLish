@@ -98,9 +98,21 @@ class DefaultTransferRepository(
     private var activeSenderSocket: Socket? = null
     private var activeSenderSession: ActiveConnectionSession? = null
     private var activeSenderLocalDeviceId: String = ""
+    @Volatile
+    private var activeSenderGeneration: Long? = null
+    @Volatile
+    private var activeSenderSessionId: String? = null
+    @Volatile
+    private var activeReceiverGeneration: Long? = null
+    @Volatile
+    private var activeReceiverSessionId: String? = null
+    @Volatile
+    private var lastTransferPeerDeviceId: String = ""
     private var senderSessionClosedDeferred: CompletableDeferred<Unit>? = null
     private var pendingApprovalDeferred: CompletableDeferred<TransferApprovalDecision>? = null
     private var pendingApprovalTransferId: String? = null
+    private var pendingApprovalGeneration: Long? = null
+    private var pendingApprovalSessionId: String? = null
     private var lastJournalWriteMillis: Long = 0L
     private var activeTransferStartedAtMillis: Long = 0L
     private val journalExceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -191,23 +203,37 @@ class DefaultTransferRepository(
         generation: Long
     ) {
         if (session.role == SessionRole.RECEIVER) {
-            runReceiverLoop(socket, session, localDeviceId)
+            sessionMutex.withLock {
+                activeReceiverGeneration = generation
+                activeReceiverSessionId = session.sessionId
+                lastTransferPeerDeviceId = session.peerDeviceId
+                if (!_transferState.value.isActive) {
+                    _transferState.value = TransferSessionState.Idle
+                }
+            }
+            runReceiverLoop(socket, session, localDeviceId, generation)
         } else {
             val closedSignal = CompletableDeferred<Unit>()
             sessionMutex.withLock {
                 activeSenderSocket = socket
                 activeSenderSession = session
                 activeSenderLocalDeviceId = localDeviceId
+                activeSenderGeneration = generation
+                activeSenderSessionId = session.sessionId
+                lastTransferPeerDeviceId = session.peerDeviceId
                 senderSessionClosedDeferred = closedSignal
+                _incomingOffer.value = null
                 _transferState.value = TransferSessionState.Idle
             }
             try {
                 closedSignal.await()
             } finally {
                 sessionMutex.withLock {
-                    if (activeSenderSocket === socket) {
+                    if (activeSenderSocket === socket && activeSenderGeneration == generation) {
                         activeSenderSocket = null
                         activeSenderSession = null
+                        activeSenderGeneration = null
+                        activeSenderSessionId = null
                         senderSessionClosedDeferred = null
                     }
                 }
@@ -215,6 +241,21 @@ class DefaultTransferRepository(
                     runCatching { socket.close() }
                 }
                 stopServiceIfIdle()
+            }
+        }
+    }
+
+    /**
+     * Clears stale non-active UI/transfer state when initiating a connection to a peer
+     * (e.g. switching from HP 2 to HP 3) while strictly preserving transfer history.
+     */
+    fun clearStaleTransferStateForNewConnection(peerDeviceId: String) {
+        val current = _transferState.value
+        if (!current.isActive) {
+            _transferState.value = TransferSessionState.Idle
+            _incomingOffer.value = null
+            if (lastTransferPeerDeviceId.isNotEmpty() && lastTransferPeerDeviceId != peerDeviceId) {
+                _selectedFiles.value = emptyList()
             }
         }
     }
@@ -257,27 +298,40 @@ class DefaultTransferRepository(
         if (files.isEmpty()) return
         if (!sendInFlight.compareAndSet(false, true)) return
 
-        val (socket, session, localDeviceId, closedSignal) = try {
+        val sendContext = try {
             sessionMutex.withLock {
                 val s = activeSenderSocket
                 val sess = activeSenderSession
-                if (s == null || s.isClosed || sess == null) {
+                val gen = activeSenderGeneration
+                val socketReady = s != null &&
+                    !s.isClosed &&
+                    s.isConnected &&
+                    !s.isInputShutdown &&
+                    !s.isOutputShutdown
+                if (!socketReady || sess == null || gen == null) {
+                    ShareLishDiagnostics.record(
+                        DiagnosticCategory.TRANSFER,
+                        DiagnosticLevel.WARN,
+                        "SEND_ABORTED_DISCONNECTED",
+                        "Pengiriman dibatalkan karena sesi atau socket sudah tertutup."
+                    )
                     _transferState.value = TransferSessionState.Failed(
-                        peerName = "",
+                        peerName = sess?.peerDisplayName.orEmpty(),
                         errorCode = TransferErrorCode.DISCONNECTED,
-                        message = "Tidak ada sesi TCP aktif. Hubungkan ke perangkat penerima terlebih dahulu.",
+                        message = "Koneksi ke ${sess?.peerDisplayName ?: "perangkat penerima"} sudah terputus. Hubungkan ulang perangkat terlebih dahulu.",
                         completedFileCount = 0,
                         totalFileCount = files.size
                     )
                     sendInFlight.set(false)
                     return
                 }
-                SendContext(s, sess, activeSenderLocalDeviceId, senderSessionClosedDeferred)
+                SendContext(s, sess, activeSenderLocalDeviceId, gen, senderSessionClosedDeferred)
             }
         } catch (t: Throwable) {
             sendInFlight.set(false)
             throw t
         }
+        val (socket, session, localDeviceId, generation, closedSignal) = sendContext
 
         try {
             val result = withContext(dispatchers.io) {
@@ -291,16 +345,24 @@ class DefaultTransferRepository(
                     streamReader = reader,
                     cancellationManager = cancellationManager,
                     onStateChanged = { state ->
-                        applyTransferState(state)
+                        if (activeSenderGeneration == generation &&
+                            activeSenderSessionId == session.sessionId
+                        ) {
+                            applyTransferState(state)
+                        }
                     },
                     isTlsEncrypted = session.isTlsEncrypted,
                     tlsProtocol = session.tlsProtocol.orEmpty()
                 )
             }
 
-            persistOrClearJournalForResult(result)
+            val stillCurrent = activeSenderGeneration == generation &&
+                activeSenderSessionId == session.sessionId
+            if (stillCurrent) {
+                persistOrClearJournalForResult(result)
+            }
             recordHistoryIfTerminal(result)
-            if (result is TransferSessionState.Completed) {
+            if (result is TransferSessionState.Completed && stillCurrent) {
                 _selectedFiles.value = emptyList()
             }
 
@@ -337,6 +399,7 @@ class DefaultTransferRepository(
         val socket: Socket,
         val session: ActiveConnectionSession,
         val localDeviceId: String,
+        val generation: Long,
         val closedSignal: CompletableDeferred<Unit>?
     )
 
@@ -351,10 +414,15 @@ class DefaultTransferRepository(
         duplicatePolicy: DuplicateFilePolicy
     ): Boolean = sessionMutex.withLock {
         if (pendingApprovalTransferId != transferId) return@withLock false
+        if (pendingApprovalSessionId != null && pendingApprovalSessionId != activeReceiverSessionId) {
+            return@withLock false
+        }
         val deferred = pendingApprovalDeferred ?: return@withLock false
         _incomingOffer.value = null
         pendingApprovalDeferred = null
         pendingApprovalTransferId = null
+        pendingApprovalGeneration = null
+        pendingApprovalSessionId = null
         deferred.complete(
             TransferApprovalDecision(
                 approved = true,
@@ -365,10 +433,15 @@ class DefaultTransferRepository(
 
     override suspend fun rejectIncomingTransfer(transferId: String): Boolean = sessionMutex.withLock {
         if (pendingApprovalTransferId != transferId) return@withLock false
+        if (pendingApprovalSessionId != null && pendingApprovalSessionId != activeReceiverSessionId) {
+            return@withLock false
+        }
         val deferred = pendingApprovalDeferred ?: return@withLock false
         _incomingOffer.value = null
         pendingApprovalDeferred = null
         pendingApprovalTransferId = null
+        pendingApprovalGeneration = null
+        pendingApprovalSessionId = null
         deferred.complete(
             TransferApprovalDecision(
                 approved = false,
@@ -681,7 +754,8 @@ class DefaultTransferRepository(
     private suspend fun runReceiverLoop(
         socket: Socket,
         session: ActiveConnectionSession,
-        localDeviceId: String
+        localDeviceId: String,
+        generation: Long
     ) {
         val writer = streamWriter ?: return
         val (input, output) = try {
@@ -693,7 +767,7 @@ class DefaultTransferRepository(
                 throwable = e,
                 code = "RECV_STREAM_OPEN_ERR"
             )
-            handleReceiverDisconnect(session.peerDisplayName)
+            handleReceiverDisconnect(session.peerDisplayName, generation, session.sessionId)
             return
         }
 
@@ -709,7 +783,7 @@ class DefaultTransferRepository(
                 val frame = try {
                     TransferProtocol.readFrame(input)
                 } catch (_: IOException) {
-                    handleReceiverDisconnect(session.peerDisplayName)
+                    handleReceiverDisconnect(session.peerDisplayName, generation, session.sessionId)
                     return
                 }
 
@@ -732,10 +806,14 @@ class DefaultTransferRepository(
                                 storageWriter = writer,
                                 cancellationManager = cancellationManager,
                                 onRequestApproval = { offer ->
-                                    awaitReceiverApproval(offer)
+                                    awaitReceiverApproval(offer, generation, session.sessionId)
                                 },
                                 onStateChanged = { state ->
-                                    applyTransferState(state)
+                                    if (activeReceiverGeneration == generation &&
+                                        activeReceiverSessionId == session.sessionId
+                                    ) {
+                                        applyTransferState(state)
+                                    }
                                 },
                                 isTlsEncrypted = session.isTlsEncrypted,
                                 tlsProtocol = session.tlsProtocol.orEmpty()
@@ -756,10 +834,18 @@ class DefaultTransferRepository(
                                 completedFileCount = 0,
                                 totalFileCount = 0
                             )
-                            applyTransferState(failed)
+                            if (activeReceiverGeneration == generation &&
+                                activeReceiverSessionId == session.sessionId
+                            ) {
+                                applyTransferState(failed)
+                            }
                             failed
                         }
-                        clearJournalSafely()
+                        if (activeReceiverGeneration == generation &&
+                            activeReceiverSessionId == session.sessionId
+                        ) {
+                            clearJournalSafely()
+                        }
                         recordHistoryIfTerminal(result)
                         if (!result.isActive) {
                             // For Completed/Rejected, wait briefly for the sender's orderly DISCONNECT/EOF
@@ -853,13 +939,13 @@ class DefaultTransferRepository(
                                 )
                             )
                         }.onFailure {
-                            handleReceiverDisconnect(session.peerDisplayName)
+                            handleReceiverDisconnect(session.peerDisplayName, generation, session.sessionId)
                             return
                         }
                     }
 
                     ProtocolMessageType.DISCONNECT -> {
-                        handleReceiverDisconnect(session.peerDisplayName)
+                        handleReceiverDisconnect(session.peerDisplayName, generation, session.sessionId)
                         return
                     }
 
@@ -874,22 +960,34 @@ class DefaultTransferRepository(
                 "Loop penerima selesai."
             )
             sessionMutex.withLock {
-                pendingApprovalDeferred?.cancel()
-                pendingApprovalDeferred = null
-                pendingApprovalTransferId = null
-                _incomingOffer.value = null
+                if (activeReceiverGeneration == generation && activeReceiverSessionId == session.sessionId) {
+                    activeReceiverGeneration = null
+                    activeReceiverSessionId = null
+                    pendingApprovalDeferred?.cancel()
+                    pendingApprovalDeferred = null
+                    pendingApprovalTransferId = null
+                    pendingApprovalGeneration = null
+                    pendingApprovalSessionId = null
+                    _incomingOffer.value = null
+                }
             }
             clearJournalSafely()
             stopServiceIfIdle()
         }
     }
 
-    private suspend fun awaitReceiverApproval(offer: IncomingTransferOffer): TransferApprovalDecision {
+    private suspend fun awaitReceiverApproval(
+        offer: IncomingTransferOffer,
+        generation: Long,
+        sessionId: String
+    ): TransferApprovalDecision {
         val deferred = CompletableDeferred<TransferApprovalDecision>()
         sessionMutex.withLock {
             pendingApprovalDeferred?.cancel()
             pendingApprovalDeferred = deferred
             pendingApprovalTransferId = offer.manifest.transferId
+            pendingApprovalGeneration = generation
+            pendingApprovalSessionId = sessionId
             _incomingOffer.value = offer
         }
         return try {
@@ -899,13 +997,20 @@ class DefaultTransferRepository(
                 if (pendingApprovalDeferred === deferred) {
                     pendingApprovalDeferred = null
                     pendingApprovalTransferId = null
+                    pendingApprovalGeneration = null
+                    pendingApprovalSessionId = null
                     _incomingOffer.value = null
                 }
             }
         }
     }
 
-    private suspend fun handleReceiverDisconnect(peerName: String) {
+    private suspend fun handleReceiverDisconnect(
+        peerName: String,
+        generation: Long,
+        sessionId: String
+    ) {
+        if (activeReceiverGeneration != generation || activeReceiverSessionId != sessionId) return
         val current = _transferState.value
         if (current.isActive) {
             cancellationManager.requestCancel("Koneksi terputus.")

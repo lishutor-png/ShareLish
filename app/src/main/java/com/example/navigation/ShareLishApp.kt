@@ -391,8 +391,14 @@ fun ShareLishApp(
                             onConfirmVerificationCode = viewModel::confirmVerificationCode,
                             onRejectVerificationCode = viewModel::rejectVerificationCode,
                             onUrisPicked = { uris ->
-                                val resolved = appContainer.fileSelectionHelper.resolveSelectedFiles(uris)
-                                viewModel.addSelectedFiles(resolved)
+                                scope.launch {
+                                    val resolved = withContext(appContainer.dispatchers.io) {
+                                        appContainer.fileSelectionHelper.resolveSelectedFiles(uris)
+                                    }
+                                    if (resolved.isNotEmpty()) {
+                                        viewModel.addSelectedFiles(resolved)
+                                    }
+                                }
                             },
                             onRemoveSelectedFile = viewModel::removeSelectedFile,
                             onClearSelectedFiles = viewModel::clearSelectedFiles,

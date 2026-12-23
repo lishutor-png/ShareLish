@@ -152,6 +152,9 @@ class ConnectionSessionManager(
         mutex.withLock {
             val request = _incomingRequest.value ?: return@withLock false
             if (request.sessionId != sessionId) return@withLock false
+            if (activeSessionId != sessionId || activePeerDeviceId != request.senderDeviceId) {
+                return@withLock false
+            }
             val deferred = pendingApprovalDeferred ?: return@withLock false
             _incomingRequest.value = null
             pendingApprovalDeferred = null
@@ -163,13 +166,16 @@ class ConnectionSessionManager(
             // Check incoming receiver approval first
             val incoming = _incomingRequest.value
             if (incoming != null && incoming.sessionId == sessionId) {
+                if (activeSessionId != sessionId || activePeerDeviceId != incoming.senderDeviceId) {
+                    return@withLock false
+                }
                 val deferred = pendingApprovalDeferred ?: return@withLock false
                 _incomingRequest.value = null
                 pendingApprovalDeferred = null
                 return@withLock deferred.complete(approved)
             }
             // Otherwise check outgoing sender code verification
-            if (pendingOutgoingCodeSessionId == sessionId) {
+            if (pendingOutgoingCodeSessionId == sessionId && activeSessionId == sessionId) {
                 val deferred = pendingOutgoingCodeDeferred ?: return@withLock false
                 pendingOutgoingCodeDeferred = null
                 pendingOutgoingCodeSessionId = null
@@ -181,8 +187,25 @@ class ConnectionSessionManager(
     suspend fun updateStateIfCurrent(generation: Long, newState: ConnectionState): Boolean =
         mutex.withLock {
             if (generation != activeGeneration) return@withLock false
-            if (newState is ConnectionState.Connected) {
-                activeSessionId = newState.session.sessionId
+            val targetPeerId = when (newState) {
+                is ConnectionState.Connecting -> newState.peerDeviceId
+                is ConnectionState.SecuringTls -> newState.peerDeviceId
+                is ConnectionState.AwaitingApproval -> newState.peerDeviceId
+                is ConnectionState.AwaitingCodeVerification -> newState.peerDeviceId
+                is ConnectionState.Connected -> newState.session.peerDeviceId
+                else -> null
+            }
+            if (targetPeerId != null &&
+                !activePeerDeviceId.isNullOrEmpty() &&
+                activePeerDeviceId != targetPeerId
+            ) {
+                return@withLock false
+            }
+            when (newState) {
+                is ConnectionState.AwaitingApproval -> activeSessionId = newState.sessionId
+                is ConnectionState.AwaitingCodeVerification -> activeSessionId = newState.sessionId
+                is ConnectionState.Connected -> activeSessionId = newState.session.sessionId
+                else -> Unit
             }
             if (newState !is ConnectionState.AwaitingApproval &&
                 newState !is ConnectionState.AwaitingCodeVerification
@@ -204,7 +227,10 @@ class ConnectionSessionManager(
             _connectionState.value = terminalState
         }
 
-    suspend fun cancelOrDisconnectCurrent(asCancelled: Boolean = false) = mutex.withLock {
+    suspend fun cancelOrDisconnectCurrent(
+        asCancelled: Boolean = false,
+        disconnectReason: String = "Koneksi diakhiri."
+    ) = mutex.withLock {
         val previousPeerName = when (val state = _connectionState.value) {
             is ConnectionState.Connecting -> state.peerName
             is ConnectionState.SecuringTls -> state.peerName
@@ -223,7 +249,7 @@ class ConnectionSessionManager(
             _connectionState.value = if (asCancelled) {
                 ConnectionState.Cancelled(previousPeerName)
             } else {
-                ConnectionState.Disconnected(previousPeerName, "Koneksi diakhiri.")
+                ConnectionState.Disconnected(previousPeerName, disconnectReason)
             }
         } else {
             _connectionState.value = ConnectionState.Idle

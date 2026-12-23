@@ -301,7 +301,10 @@ class DefaultAppContainer(context: Context) : AppContainer {
             tcpClientManager = tcpClientManager,
             networkRepository = networkRepository,
             settingsRepository = settingsRepository,
-            dispatchers = dispatchers
+            dispatchers = dispatchers,
+            onStartingNewConnection = { peerDeviceId ->
+                defaultTransferRepository.clearStaleTransferStateForNewConnection(peerDeviceId)
+            }
         )
     }
     override val nsdRegistrationRepository: NsdRegistrationRepository by lazy {

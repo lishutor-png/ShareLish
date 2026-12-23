@@ -1,6 +1,9 @@
 package com.example.data.repository
 
 import com.example.core.common.AppDispatchers
+import com.example.core.diagnostics.DiagnosticCategory
+import com.example.core.diagnostics.DiagnosticLevel
+import com.example.core.diagnostics.ShareLishDiagnostics
 import com.example.core.network.NetworkStatus
 import com.example.core.network.nsd.DiscoveredDevice
 import com.example.core.network.tcp.ConnectionFailureReason
@@ -17,6 +20,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
@@ -34,11 +38,14 @@ class DefaultConnectionRepository(
     private val tcpClientManager: TcpClientManager,
     private val networkRepository: NetworkRepository,
     private val settingsRepository: SettingsRepository,
-    dispatchers: AppDispatchers
+    dispatchers: AppDispatchers,
+    private val onStartingNewConnection: ((peerDeviceId: String) -> Unit)? = null,
+    private val networkDropGraceMs: Long = DEFAULT_NETWORK_DROP_GRACE_MS
 ) : ConnectionRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
     private var networkObserverJob: Job? = null
+    private var pendingNetworkDropJob: Job? = null
 
     override val connectionState: StateFlow<ConnectionState> = sessionManager.connectionState
     override val incomingRequest: StateFlow<IncomingConnectionRequest?> =
@@ -56,6 +63,7 @@ class DefaultConnectionRepository(
     }
 
     override suspend fun connectToDevice(device: DiscoveredDevice) {
+        onStartingNewConnection?.invoke(device.deviceId)
         val currentNetwork = networkRepository.getCurrentStatus()
         if (!currentNetwork.isReadyForLocalSharing) {
             val generation = sessionManager.beginSession(
@@ -114,6 +122,8 @@ class DefaultConnectionRepository(
     }
 
     override suspend fun shutdown() {
+        pendingNetworkDropJob?.cancel()
+        pendingNetworkDropJob = null
         networkObserverJob?.cancel()
         networkObserverJob = null
         tcpClientManager.shutdown()
@@ -122,8 +132,41 @@ class DefaultConnectionRepository(
     }
 
     private suspend fun handleNetworkChange(status: NetworkStatus) {
-        if (!status.isReadyForLocalSharing && sessionManager.isSessionBusy()) {
-            sessionManager.cancelOrDisconnectCurrent(asCancelled = false)
+        if (status.isReadyForLocalSharing) {
+            pendingNetworkDropJob?.cancel()
+            pendingNetworkDropJob = null
+            return
         }
+        if (!sessionManager.isSessionBusy()) return
+        if (networkDropGraceMs <= 0L) {
+            disconnectForNetworkLoss()
+            return
+        }
+        pendingNetworkDropJob?.cancel()
+        pendingNetworkDropJob = scope.launch {
+            delay(networkDropGraceMs)
+            val rechecked = networkRepository.getCurrentStatus()
+            if (!rechecked.isReadyForLocalSharing && sessionManager.isSessionBusy()) {
+                disconnectForNetworkLoss()
+            }
+        }
+    }
+
+    private suspend fun disconnectForNetworkLoss() {
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.NETWORK,
+            DiagnosticLevel.WARN,
+            "NETWORK_LOSS_DISCONNECT",
+            "Sesi dihentikan karena koneksi Wi-Fi lokal terputus."
+        )
+        tcpClientManager.disconnectCurrent(
+            sendByeFrame = false,
+            asCancelled = false,
+            disconnectReason = "Koneksi Wi-Fi terputus."
+        )
+    }
+
+    companion object {
+        const val DEFAULT_NETWORK_DROP_GRACE_MS = 1_500L
     }
 }

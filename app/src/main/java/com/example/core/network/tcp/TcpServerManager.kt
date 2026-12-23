@@ -939,6 +939,7 @@ class TcpServerManager(
 
     private fun tuneSocketForTransfer(socket: Socket) {
         runCatching { socket.tcpNoDelay = true }
+        runCatching { socket.keepAlive = true }
         runCatching { socket.sendBufferSize = SOCKET_BUFFER_SIZE_BYTES }
         runCatching { socket.receiveBufferSize = SOCKET_BUFFER_SIZE_BYTES }
     }
