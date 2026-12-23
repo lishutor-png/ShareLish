@@ -154,7 +154,9 @@ fun SenderScreen(
 
                 if (uiState.discoveredDevices.isNotEmpty()) {
                     val isBusy = uiState.connectionState is ConnectionState.Connecting ||
+                        uiState.connectionState is ConnectionState.SecuringTls ||
                         uiState.connectionState is ConnectionState.AwaitingApproval ||
+                        uiState.connectionState is ConnectionState.AwaitingCodeVerification ||
                         uiState.connectionState is ConnectionState.Connected
                     items(
                         items = uiState.discoveredDevices,

@@ -31,7 +31,8 @@ class DefaultDiscoveryRepository(
     private val nsdDiscoveryManager: NsdDiscoveryManager,
     private val networkRepository: NetworkRepository,
     private val settingsRepository: SettingsRepository,
-    dispatchers: AppDispatchers
+    dispatchers: AppDispatchers,
+    private val restartSettleDelayMs: Long = 0L
 ) : DiscoveryRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
@@ -95,7 +96,14 @@ class DefaultDiscoveryRepository(
         }
 
         val ownId = settingsRepository.getOrCreateAnonymousDeviceId()
-        nsdDiscoveryManager.restartDiscovery(ownDeviceId = ownId)
+        if (restartSettleDelayMs > 0L && discoveryState.value is NsdDiscoveryState.Discovering) {
+            nsdDiscoveryManager.stopDiscovery(nextState = NsdDiscoveryState.Inactive, clearDevices = true)
+            kotlinx.coroutines.delay(restartSettleDelayMs)
+            if (!_isDiscoveryEnabled.value) return@withLock
+            nsdDiscoveryManager.startDiscovery(ownDeviceId = ownId)
+        } else {
+            nsdDiscoveryManager.restartDiscovery(ownDeviceId = ownId)
+        }
     }
 
     override suspend fun stopDiscovery() = controlMutex.withLock {

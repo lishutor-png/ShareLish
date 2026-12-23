@@ -22,9 +22,12 @@ import kotlinx.coroutines.sync.withLock
  */
 class NsdServiceManager(
     private val platformAdapter: NsdPlatformAdapter,
-    private val portAllocator: LocalPortAllocator = SystemLocalPortAllocator()
+    private val portAllocator: LocalPortAllocator = SystemLocalPortAllocator(),
+    private val busyRetryDelayMs: Long = DEFAULT_BUSY_RETRY_DELAY_MS,
+    private val busyRetryScheduler: ((delayMs: Long, action: () -> Unit) -> Unit)? = null
 ) {
     private val mutex = Mutex()
+    private val stateLock = Any()
     private val _state = MutableStateFlow<NsdRegistrationState>(NsdRegistrationState.Inactive)
     val state: StateFlow<NsdRegistrationState> = _state.asStateFlow()
 
@@ -32,6 +35,7 @@ class NsdServiceManager(
     private var activeHandle: NsdRegistrationHandle? = null
     private var activeConfig: NsdServiceConfiguration? = null
     private var isSessionDesired: Boolean = false
+    private var retriedBusy: Boolean = false
 
     suspend fun startRegistration(
         rawDeviceName: String,
@@ -93,23 +97,30 @@ class NsdServiceManager(
             protocolVersion = protocolVersion
         )
 
-        val generation = ++activeGeneration
-        isSessionDesired = true
-        activeConfig = config
-        _state.value = NsdRegistrationState.Preparing(
-            requestedServiceName = config.serviceName,
-            port = config.port
-        )
+        val generation = synchronized(stateLock) {
+            val nextGen = ++activeGeneration
+            isSessionDesired = true
+            retriedBusy = false
+            activeConfig = config
+            _state.value = NsdRegistrationState.Preparing(
+                requestedServiceName = config.serviceName,
+                port = config.port
+            )
+            nextGen
+        }
 
         platformAdapter.acquireMulticastLock()
+        invokeRegister(generation, config)
+    }
 
+    private fun invokeRegister(generation: Long, config: NsdServiceConfiguration) {
         val callback = object : NsdRegistrationCallback {
             override fun onServiceRegistered(actualServiceName: String) {
                 handleServiceRegistered(generation, config, actualServiceName)
             }
 
             override fun onRegistrationFailed(errorCode: Int) {
-                handleRegistrationFailed(generation, errorCode)
+                handleRegistrationFailed(generation, config, errorCode)
             }
 
             override fun onServiceUnregistered() {
@@ -124,17 +135,32 @@ class NsdServiceManager(
         val registerResult = platformAdapter.registerService(config, callback)
         registerResult.onSuccess { handle ->
             // Guard against synchronous callback or immediate stop inside registerService.
-            if (generation == activeGeneration && isSessionDesired) {
-                activeHandle = handle
-            } else if (generation != activeGeneration) {
+            val action = synchronized(stateLock) {
+                when {
+                    generation == activeGeneration && isSessionDesired -> {
+                        activeHandle = handle
+                        0
+                    }
+                    generation != activeGeneration -> 1
+                    else -> 2
+                }
+            }
+            if (action == 1) {
                 platformAdapter.unregisterService(handle)
                 platformAdapter.releaseMulticastLock()
             }
         }.onFailure { throwable ->
-            if (generation == activeGeneration) {
-                isSessionDesired = false
-                activeHandle = null
-                activeConfig = null
+            val shouldFail = synchronized(stateLock) {
+                if (generation == activeGeneration) {
+                    isSessionDesired = false
+                    activeHandle = null
+                    activeConfig = null
+                    true
+                } else {
+                    false
+                }
+            }
+            if (shouldFail) {
                 platformAdapter.releaseMulticastLock()
                 _state.value = NsdRegistrationState.Failed(
                     errorCode = ERROR_EXCEPTION,
@@ -147,23 +173,30 @@ class NsdServiceManager(
 
     suspend fun stopRegistration(nextState: NsdRegistrationState = NsdRegistrationState.Inactive) =
         mutex.withLock {
-            isSessionDesired = false
-            activeGeneration++
+            synchronized(stateLock) {
+                isSessionDesired = false
+                activeGeneration++
+            }
             unregisterInternalLocked()
             _state.value = nextState
         }
 
     suspend fun dispose() = mutex.withLock {
-        isSessionDesired = false
-        activeGeneration++
+        synchronized(stateLock) {
+            isSessionDesired = false
+            activeGeneration++
+        }
         unregisterInternalLocked()
         _state.value = NsdRegistrationState.Inactive
     }
 
     private fun unregisterInternalLocked() {
-        val handleToRelease = activeHandle
-        activeHandle = null
-        activeConfig = null
+        val handleToRelease = synchronized(stateLock) {
+            val h = activeHandle
+            activeHandle = null
+            activeConfig = null
+            h
+        }
         if (handleToRelease != null) {
             platformAdapter.unregisterService(handleToRelease)
         }
@@ -175,7 +208,8 @@ class NsdServiceManager(
         config: NsdServiceConfiguration,
         actualServiceName: String
     ) {
-        if (!isGenerationActive(generation)) {
+        val active = synchronized(stateLock) { isGenerationActiveLocked(generation) }
+        if (!active) {
             // Late callback arrived after user stopped Receive Mode or started a newer session.
             return
         }
@@ -197,15 +231,50 @@ class NsdServiceManager(
         )
     }
 
-    private fun handleRegistrationFailed(generation: Long, errorCode: Int) {
-        if (!isGenerationActive(generation)) {
+    private fun handleRegistrationFailed(
+        generation: Long,
+        config: NsdServiceConfiguration,
+        errorCode: Int
+    ) {
+        val shouldRetryBusy = synchronized(stateLock) {
+            if (!isGenerationActiveLocked(generation)) return
+            if (errorCode == NsdManager.FAILURE_ALREADY_ACTIVE &&
+                !retriedBusy &&
+                busyRetryScheduler != null
+            ) {
+                retriedBusy = true
+                activeHandle = null
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldRetryBusy) {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.DISCOVERY,
+                DiagnosticLevel.WARN,
+                "REGISTER_RETRY_BUSY",
+                "Registrasi NSD sibuk (ALREADY_ACTIVE); mencoba ulang setelah jeda singkat."
+            )
+            busyRetryScheduler?.invoke(busyRetryDelayMs) {
+                val stillActive = synchronized(stateLock) {
+                    isGenerationActiveLocked(generation) && activeHandle == null
+                }
+                if (stillActive) {
+                    invokeRegister(generation, config)
+                }
+            }
             return
         }
-        isSessionDesired = false
-        activeHandle = null
-        activeConfig = null
+
+        val reason = synchronized(stateLock) {
+            if (!isGenerationActiveLocked(generation)) return
+            isSessionDesired = false
+            activeHandle = null
+            activeConfig = null
+            mapErrorCodeToReason(errorCode)
+        }
         platformAdapter.releaseMulticastLock()
-        val reason = mapErrorCodeToReason(errorCode)
         ShareLishDiagnostics.record(
             DiagnosticCategory.DISCOVERY,
             DiagnosticLevel.ERROR,
@@ -220,30 +289,36 @@ class NsdServiceManager(
     }
 
     private fun handleServiceUnregistered(generation: Long) {
-        if (generation != activeGeneration) {
-            return
+        val shouldRelease = synchronized(stateLock) {
+            if (generation != activeGeneration) return
+            activeHandle = null
+            activeConfig = null
+            if (!isSessionDesired && _state.value !is NsdRegistrationState.NetworkUnavailable) {
+                _state.value = NsdRegistrationState.Inactive
+            }
+            true
         }
-        activeHandle = null
-        activeConfig = null
-        platformAdapter.releaseMulticastLock()
-        if (!isSessionDesired && _state.value !is NsdRegistrationState.NetworkUnavailable) {
-            _state.value = NsdRegistrationState.Inactive
+        if (shouldRelease) {
+            platformAdapter.releaseMulticastLock()
         }
     }
 
     private fun handleUnregistrationFailed(generation: Long) {
-        if (generation != activeGeneration) {
-            return
+        val shouldRelease = synchronized(stateLock) {
+            if (generation != activeGeneration) return
+            activeHandle = null
+            activeConfig = null
+            if (!isSessionDesired && _state.value !is NsdRegistrationState.NetworkUnavailable) {
+                _state.value = NsdRegistrationState.Inactive
+            }
+            true
         }
-        activeHandle = null
-        activeConfig = null
-        platformAdapter.releaseMulticastLock()
-        if (!isSessionDesired && _state.value !is NsdRegistrationState.NetworkUnavailable) {
-            _state.value = NsdRegistrationState.Inactive
+        if (shouldRelease) {
+            platformAdapter.releaseMulticastLock()
         }
     }
 
-    private fun isGenerationActive(generation: Long): Boolean {
+    private fun isGenerationActiveLocked(generation: Long): Boolean {
         return generation == activeGeneration && isSessionDesired
     }
 
@@ -279,5 +354,6 @@ class NsdServiceManager(
     companion object {
         const val ERROR_PORT_ALLOCATION = -1001
         const val ERROR_EXCEPTION = -1002
+        const val DEFAULT_BUSY_RETRY_DELAY_MS = 350L
     }
 }

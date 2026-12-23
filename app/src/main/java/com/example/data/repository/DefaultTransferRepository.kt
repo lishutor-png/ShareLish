@@ -92,6 +92,7 @@ class DefaultTransferRepository(
     override val resumableTransfers: StateFlow<List<ActiveTransferJournal>> = _resumableTransfers.asStateFlow()
 
     private val sessionMutex = Mutex()
+    private val sendInFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     private val activeSecurityBindings = java.util.concurrent.ConcurrentHashMap<String, SessionSecurityBinding>()
     private val activeResumeIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var activeSenderSocket: Socket? = null
@@ -210,7 +211,17 @@ class DefaultTransferRepository(
                         senderSessionClosedDeferred = null
                     }
                 }
+                withContext(dispatchers.io) {
+                    runCatching { socket.close() }
+                }
+                stopServiceIfIdle()
             }
+        }
+    }
+
+    private fun stopServiceIfIdle() {
+        if (!_transferState.value.isActive && activeResumeIds.isEmpty()) {
+            serviceController.stopWhenIdle()
         }
     }
 
@@ -244,52 +255,90 @@ class DefaultTransferRepository(
 
         val files = _selectedFiles.value
         if (files.isEmpty()) return
+        if (!sendInFlight.compareAndSet(false, true)) return
 
-        val (socket, session, localDeviceId) = sessionMutex.withLock {
-            val s = activeSenderSocket
-            val sess = activeSenderSession
-            if (s == null || s.isClosed || sess == null) {
-                _transferState.value = TransferSessionState.Failed(
-                    peerName = "",
-                    errorCode = TransferErrorCode.DISCONNECTED,
-                    message = "Tidak ada sesi TCP aktif. Hubungkan ke perangkat penerima terlebih dahulu.",
-                    completedFileCount = 0,
-                    totalFileCount = files.size
-                )
-                return
+        val (socket, session, localDeviceId, closedSignal) = try {
+            sessionMutex.withLock {
+                val s = activeSenderSocket
+                val sess = activeSenderSession
+                if (s == null || s.isClosed || sess == null) {
+                    _transferState.value = TransferSessionState.Failed(
+                        peerName = "",
+                        errorCode = TransferErrorCode.DISCONNECTED,
+                        message = "Tidak ada sesi TCP aktif. Hubungkan ke perangkat penerima terlebih dahulu.",
+                        completedFileCount = 0,
+                        totalFileCount = files.size
+                    )
+                    sendInFlight.set(false)
+                    return
+                }
+                SendContext(s, sess, activeSenderLocalDeviceId, senderSessionClosedDeferred)
             }
-            Triple(s, sess, activeSenderLocalDeviceId)
+        } catch (t: Throwable) {
+            sendInFlight.set(false)
+            throw t
         }
 
-        val result = withContext(dispatchers.io) {
-            fileTransferEngine.sendFiles(
-                input = socket.getInputStream(),
-                output = socket.getOutputStream(),
-                localDeviceId = localDeviceId,
-                sessionId = session.sessionId,
-                peerName = session.peerDisplayName,
-                selectedFiles = files,
-                streamReader = reader,
-                cancellationManager = cancellationManager,
-                onStateChanged = { state ->
-                    applyTransferState(state)
-                },
-                isTlsEncrypted = session.isTlsEncrypted,
-                tlsProtocol = session.tlsProtocol.orEmpty()
-            )
-        }
+        try {
+            val result = withContext(dispatchers.io) {
+                fileTransferEngine.sendFiles(
+                    input = socket.getInputStream(),
+                    output = socket.getOutputStream(),
+                    localDeviceId = localDeviceId,
+                    sessionId = session.sessionId,
+                    peerName = session.peerDisplayName,
+                    selectedFiles = files,
+                    streamReader = reader,
+                    cancellationManager = cancellationManager,
+                    onStateChanged = { state ->
+                        applyTransferState(state)
+                    },
+                    isTlsEncrypted = session.isTlsEncrypted,
+                    tlsProtocol = session.tlsProtocol.orEmpty()
+                )
+            }
 
-        persistOrClearJournalForResult(result)
-        recordHistoryIfTerminal(result)
-        if (result is TransferSessionState.Completed) {
-            _selectedFiles.value = emptyList()
-        }
-        if (result is TransferSessionState.Failed &&
-            result.errorCode == TransferErrorCode.DISCONNECTED
-        ) {
-            senderSessionClosedDeferred?.complete(Unit)
+            persistOrClearJournalForResult(result)
+            recordHistoryIfTerminal(result)
+            if (result is TransferSessionState.Completed) {
+                _selectedFiles.value = emptyList()
+            }
+
+            if (!result.isActive) {
+                // Always release the single-transfer TCP/TLS session once a terminal state is reached
+                // so neither sender nor receiver remains stuck in BUSY on subsequent sends.
+                withContext(dispatchers.io) {
+                    if (!socket.isClosed &&
+                        !(result is TransferSessionState.Failed && result.errorCode == TransferErrorCode.DISCONNECTED)
+                    ) {
+                        runCatching {
+                            TransferProtocol.writeFrame(
+                                socket.getOutputStream(),
+                                ProtocolFrame(
+                                    type = ProtocolMessageType.DISCONNECT,
+                                    deviceId = localDeviceId,
+                                    sessionId = session.sessionId,
+                                    requestId = UUID.randomUUID().toString().replace("-", "").take(12)
+                                )
+                            )
+                        }
+                    }
+                    runCatching { socket.close() }
+                }
+                closedSignal?.complete(Unit)
+            }
+        } finally {
+            sendInFlight.set(false)
+            stopServiceIfIdle()
         }
     }
+
+    private data class SendContext(
+        val socket: Socket,
+        val session: ActiveConnectionSession,
+        val localDeviceId: String,
+        val closedSignal: CompletableDeferred<Unit>?
+    )
 
     private suspend fun persistOrClearJournalForResult(result: TransferSessionState) {
         if (!result.isActive) {
@@ -712,6 +761,20 @@ class DefaultTransferRepository(
                         }
                         clearJournalSafely()
                         recordHistoryIfTerminal(result)
+                        if (!result.isActive) {
+                            // For Completed/Rejected, wait briefly for the sender's orderly DISCONNECT/EOF
+                            // so the sender always drains the final FILE_VERIFIED or TRANSFER_REJECT frame
+                            // before the TLS socket closes. Always exit afterwards so receiver returns READY.
+                            if (result is TransferSessionState.Completed || result is TransferSessionState.Rejected) {
+                                withContext(dispatchers.io) {
+                                    runCatching {
+                                        socket.soTimeout = POST_TRANSFER_DISCONNECT_WAIT_MS
+                                        TransferProtocol.readFrame(input)
+                                    }
+                                }
+                            }
+                            return
+                        }
                     }
 
                     ProtocolMessageType.RESUME_MANIFEST -> {
@@ -816,6 +879,8 @@ class DefaultTransferRepository(
                 pendingApprovalTransferId = null
                 _incomingOffer.value = null
             }
+            clearJournalSafely()
+            stopServiceIfIdle()
         }
     }
 
@@ -921,5 +986,9 @@ class DefaultTransferRepository(
             ShareLishDiagnostics.record(DiagnosticCategory.TRANSFER, level, code, msg)
             _transferHistory.update { listOf(summary) + it.take(49) }
         }
+    }
+
+    companion object {
+        const val POST_TRANSFER_DISCONNECT_WAIT_MS = 1_500
     }
 }

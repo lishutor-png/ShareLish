@@ -245,17 +245,37 @@ class DefaultAppContainer(context: Context) : AppContainer {
             sessionChannelListener = defaultTransferRepository
         )
     }
+    private val nsdScheduler: java.util.concurrent.ScheduledExecutorService by lazy {
+        java.util.concurrent.Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "ShareLish-NsdScheduler").apply { isDaemon = true }
+        }
+    }
     override val nsdPlatformAdapter: NsdPlatformAdapter by lazy {
         AndroidNsdPlatformAdapter(appContext)
     }
     override val nsdServiceManager: NsdServiceManager by lazy {
-        NsdServiceManager(platformAdapter = nsdPlatformAdapter)
+        NsdServiceManager(
+            platformAdapter = nsdPlatformAdapter,
+            busyRetryScheduler = { delayMs, action ->
+                nsdScheduler.schedule(action, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            }
+        )
     }
     override val nsdDiscoveryAdapter: NsdDiscoveryAdapter by lazy {
         AndroidNsdDiscoveryAdapter(appContext)
     }
     override val nsdDiscoveryManager: NsdDiscoveryManager by lazy {
-        NsdDiscoveryManager(adapter = nsdDiscoveryAdapter)
+        NsdDiscoveryManager(
+            adapter = nsdDiscoveryAdapter,
+            busyRetryScheduler = { delayMs, action ->
+                nsdScheduler.schedule(action, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+            },
+            resolveTimeoutScheduler = { delayMs, action ->
+                val future = nsdScheduler.schedule(action, delayMs, java.util.concurrent.TimeUnit.MILLISECONDS)
+                val cancel: () -> Unit = { future.cancel(false) }
+                cancel
+            }
+        )
     }
     override val storageLocationManager: StorageLocationManager by lazy { StorageLocationManager() }
     override val preferencesDataSource: PreferencesDataSource by lazy {
@@ -290,7 +310,8 @@ class DefaultAppContainer(context: Context) : AppContainer {
             networkRepository = networkRepository,
             settingsRepository = settingsRepository,
             dispatchers = dispatchers,
-            tcpServerManager = tcpServerManager
+            tcpServerManager = tcpServerManager,
+            restartSettleDelayMs = 200L
         )
     }
     override val discoveryRepository: DiscoveryRepository by lazy {
@@ -298,7 +319,8 @@ class DefaultAppContainer(context: Context) : AppContainer {
             nsdDiscoveryManager = nsdDiscoveryManager,
             networkRepository = networkRepository,
             settingsRepository = settingsRepository,
-            dispatchers = dispatchers
+            dispatchers = dispatchers,
+            restartSettleDelayMs = 200L
         )
     }
     override val transferRepository: TransferRepository

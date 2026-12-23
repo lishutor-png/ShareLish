@@ -6,11 +6,15 @@ import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
 import androidx.annotation.RequiresApi
+import com.example.core.diagnostics.DiagnosticCategory
+import com.example.core.diagnostics.DiagnosticLevel
+import com.example.core.diagnostics.ShareLishDiagnostics
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.Executor
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -35,7 +39,10 @@ class AndroidNsdDiscoveryAdapter(
     }
     private val multicastLockGuard = Any()
     private var multicastLock: WifiManager.MulticastLock? = null
-    private val directExecutor = Executor { command -> command.run() }
+    // Run ServiceInfoCallback off Android's NSD binder thread to avoid OEM reentrancy/deadlocks.
+    private val callbackExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "ShareLish-NsdDiscovery").apply { isDaemon = true }
+    }
 
     private val activeInfoCallbacks = ConcurrentHashMap<String, NsdManager.ServiceInfoCallback>()
 
@@ -125,6 +132,7 @@ class AndroidNsdDiscoveryAdapter(
         unregisterServiceInfoCallbackFor(serviceKey)
 
         val hasEmittedValidUpdate = AtomicBoolean(false)
+        val hasLoggedEmptyInterim = AtomicBoolean(false)
         val infoCallback = object : NsdManager.ServiceInfoCallback {
             override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
                 activeInfoCallbacks.remove(serviceKey, this)
@@ -132,13 +140,35 @@ class AndroidNsdDiscoveryAdapter(
             }
 
             override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
-                val host = extractHostAddress(serviceInfo)
+                val selected = selectPreferredAddress(serviceInfo.hostAddresses)
+                val host = selected?.hostAddress.orEmpty()
                 val port = serviceInfo.port
                 // API 34+ may deliver an interim update before A/AAAA or SRV records arrive.
                 if (host.isBlank() || port !in 1..65535) {
+                    if (hasLoggedEmptyInterim.compareAndSet(false, true)) {
+                        ShareLishDiagnostics.record(
+                            DiagnosticCategory.DISCOVERY,
+                            DiagnosticLevel.INFO,
+                            "RESOLVE_INTERIM_EMPTY",
+                            "Pembaruan NSD sementara belum memuat alamat/port lengkap."
+                        )
+                    }
                     return
                 }
-                hasEmittedValidUpdate.set(true)
+                if (!hasEmittedValidUpdate.compareAndSet(false, true)) {
+                    return
+                }
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.DISCOVERY,
+                    DiagnosticLevel.INFO,
+                    "RESOLVE_HOST_SELECTED",
+                    "Alamat kandidat peer dipilih (jenis=${classifyHostKind(selected)})."
+                )
+                // Unregister once valid host+port are delivered so callbacks never accumulate
+                // toward FAILURE_MAX_LIMIT or re-fire stale records on Android 14/15 OEMs.
+                if (activeInfoCallbacks.remove(serviceKey, this)) {
+                    runCatching { manager.unregisterServiceInfoCallback(this) }
+                }
                 callback.onServiceResolved(
                     ResolvedNsdService(
                         serviceName = serviceInfo.serviceName.orEmpty().ifBlank { serviceKey },
@@ -164,7 +194,12 @@ class AndroidNsdDiscoveryAdapter(
         }
 
         activeInfoCallbacks[serviceKey] = infoCallback
-        manager.registerServiceInfoCallback(queryInfo, directExecutor, infoCallback)
+        runCatching {
+            manager.registerServiceInfoCallback(queryInfo, callbackExecutor, infoCallback)
+        }.onFailure { throwable ->
+            activeInfoCallbacks.remove(serviceKey, infoCallback)
+            throw throwable
+        }
     }
 
     @Suppress("DEPRECATION")
@@ -180,7 +215,15 @@ class AndroidNsdDiscoveryAdapter(
             }
 
             override fun onServiceResolved(serviceInfo: NsdServiceInfo) {
-                val host = serviceInfo.host?.hostAddress.orEmpty()
+                val rawHost = serviceInfo.host
+                val selected = if (rawHost != null) selectPreferredAddress(listOf(rawHost)) else null
+                val host = selected?.hostAddress.orEmpty()
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.DISCOVERY,
+                    DiagnosticLevel.INFO,
+                    "RESOLVE_HOST_SELECTED",
+                    "Alamat kandidat peer dipilih (legacy, jenis=${classifyHostKind(selected)})."
+                )
                 callback.onServiceResolved(
                     ResolvedNsdService(
                         serviceName = serviceInfo.serviceName.orEmpty().ifBlank { serviceKey },
@@ -208,6 +251,10 @@ class AndroidNsdDiscoveryAdapter(
         }
     }
 
+    override fun cancelResolution(serviceName: String) {
+        unregisterServiceInfoCallbackFor(serviceName)
+    }
+
     private fun unregisterServiceInfoCallbackFor(serviceKey: String) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val removed = activeInfoCallbacks.remove(serviceKey) ?: return
@@ -216,21 +263,24 @@ class AndroidNsdDiscoveryAdapter(
         }
     }
 
-    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-    private fun extractHostAddress(serviceInfo: NsdServiceInfo): String {
-        val addresses = serviceInfo.hostAddresses
-        return selectPreferredHostAddress(addresses)
-    }
-
-    private fun selectPreferredHostAddress(addresses: List<InetAddress>): String {
-        if (addresses.isEmpty()) return ""
-        val nonLoopback = addresses.filterNot { it.isLoopbackAddress || it.isAnyLocalAddress }
-        val preferred = nonLoopback.firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
+    private fun selectPreferredAddress(addresses: List<InetAddress>): InetAddress? {
+        if (addresses.isEmpty()) return null
+        val nonLoopback = addresses.filterNot {
+            it.isLoopbackAddress || it.isAnyLocalAddress || it.isMulticastAddress
+        }
+        return nonLoopback.firstOrNull { it is Inet4Address && it.isSiteLocalAddress }
             ?: nonLoopback.firstOrNull { it is Inet4Address && !it.isLinkLocalAddress }
             ?: nonLoopback.firstOrNull { it is Inet4Address }
             ?: nonLoopback.firstOrNull { !it.isLinkLocalAddress }
             ?: nonLoopback.firstOrNull()
-        return preferred?.hostAddress.orEmpty()
+    }
+
+    private fun classifyHostKind(address: InetAddress?): String = when {
+        address == null -> "empty"
+        address is Inet4Address && address.isSiteLocalAddress -> "ipv4_local"
+        address is Inet4Address -> "ipv4_other"
+        address.isLinkLocalAddress -> "ipv6_link_local"
+        else -> "ipv6"
     }
 
     private fun extractTxtAttributes(serviceInfo: NsdServiceInfo): Map<String, String> {

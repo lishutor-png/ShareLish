@@ -38,7 +38,8 @@ class DefaultNsdRegistrationRepository(
     private val networkRepository: NetworkRepository,
     private val settingsRepository: SettingsRepository,
     dispatchers: AppDispatchers,
-    private val tcpServerManager: TcpServerManager? = null
+    private val tcpServerManager: TcpServerManager? = null,
+    private val restartSettleDelayMs: Long = 0L
 ) : NsdRegistrationRepository {
 
     private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
@@ -111,6 +112,10 @@ class DefaultNsdRegistrationRepository(
         }
         nsdServiceManager.stopRegistration(nextState = NsdRegistrationState.Inactive)
         tcpServerManager?.stopServer()
+        if (restartSettleDelayMs > 0L) {
+            kotlinx.coroutines.delay(restartSettleDelayMs)
+            if (!_isReceiveModeEnabled.value) return@withLock
+        }
         startServerAndRegister()
     }
 

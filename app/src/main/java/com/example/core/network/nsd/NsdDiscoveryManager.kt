@@ -26,7 +26,12 @@ import kotlinx.coroutines.sync.withLock
 class NsdDiscoveryManager(
     private val adapter: NsdDiscoveryAdapter,
     private val validator: NsdServiceValidator = NsdServiceValidator(),
-    private val clock: () -> Long = { System.currentTimeMillis() }
+    private val clock: () -> Long = { System.currentTimeMillis() },
+    private val resolveTimeoutMs: Long = DEFAULT_RESOLVE_TIMEOUT_MS,
+    private val busyRetryDelayMs: Long = DEFAULT_BUSY_RETRY_DELAY_MS,
+    private val startBusyRetryDelayMs: Long = DEFAULT_START_BUSY_RETRY_DELAY_MS,
+    private val busyRetryScheduler: (delayMs: Long, action: () -> Unit) -> Unit = { _, action -> action() },
+    private val resolveTimeoutScheduler: ((delayMs: Long, action: () -> Unit) -> (() -> Unit))? = null
 ) {
     private val mutex = Mutex()
     private val stateLock = Any()
@@ -40,6 +45,7 @@ class NsdDiscoveryManager(
     private var activeGeneration: Long = 0L
     private var activeHandle: NsdDiscoveryHandle? = null
     private var isDesiredActive: Boolean = false
+    private var retriedStartBusy: Boolean = false
     private var ownDeviceId: String? = null
 
     // Unique identity map: deviceId -> DiscoveredDevice
@@ -53,6 +59,7 @@ class NsdDiscoveryManager(
     private val pendingResolveNames = HashSet<String>()
     private val retriedBusyNames = HashSet<String>()
     private val activeResolveAttemptIds = HashMap<String, Long>()
+    private var activeResolveTimeoutCancel: (() -> Unit)? = null
     private var nextResolveAttemptId: Long = 0L
     private var currentResolvingServiceName: String? = null
 
@@ -97,6 +104,8 @@ class NsdDiscoveryManager(
             val nextGen = ++activeGeneration
             ownDeviceId = deviceId
             isDesiredActive = true
+            retriedStartBusy = false
+            cancelActiveResolveTimeoutLocked()
             devicesById.clear()
             serviceNameToDeviceId.clear()
             pendingResolveQueue.clear()
@@ -110,7 +119,10 @@ class NsdDiscoveryManager(
         }
 
         adapter.acquireMulticastLock()
+        invokeAdapterStartDiscovery(generation)
+    }
 
+    private fun invokeAdapterStartDiscovery(generation: Long) {
         val callback = object : NsdDiscoveryCallback {
             override fun onDiscoveryStarted(serviceType: String) {
                 handleDiscoveryStarted(generation)
@@ -156,6 +168,7 @@ class NsdDiscoveryManager(
                 if (generation == activeGeneration) {
                     isDesiredActive = false
                     activeHandle = null
+                    cancelActiveResolveTimeoutLocked()
                     true
                 } else {
                     false
@@ -183,6 +196,7 @@ class NsdDiscoveryManager(
         val handle = synchronized(stateLock) {
             val h = activeHandle
             activeHandle = null
+            cancelActiveResolveTimeoutLocked()
             pendingResolveQueue.clear()
             pendingResolveNames.clear()
             retriedBusyNames.clear()
@@ -253,6 +267,7 @@ class NsdDiscoveryManager(
 
             val wasResolving = currentResolvingServiceName == name
             if (wasResolving) {
+                cancelActiveResolveTimeoutLocked()
                 currentResolvingServiceName = null
             }
 
@@ -279,6 +294,7 @@ class NsdDiscoveryManager(
             }
         }
 
+        adapter.cancelResolution(name)
         if (nextToResolve != null) {
             invokeAdapterResolve(generation, nextToResolve.first, nextToResolve.second)
         }
@@ -288,6 +304,7 @@ class NsdDiscoveryManager(
         val shouldRelease = synchronized(stateLock) {
             if (generation != activeGeneration) return
             activeHandle = null
+            cancelActiveResolveTimeoutLocked()
             currentResolvingServiceName = null
             pendingResolveQueue.clear()
             pendingResolveNames.clear()
@@ -304,10 +321,39 @@ class NsdDiscoveryManager(
     }
 
     private fun handleStartDiscoveryFailed(generation: Long, errorCode: Int) {
+        val shouldRetryBusy = synchronized(stateLock) {
+            if (!isGenerationActiveLocked(generation)) return
+            if (errorCode == NsdManager.FAILURE_ALREADY_ACTIVE && !retriedStartBusy) {
+                retriedStartBusy = true
+                activeHandle = null
+                true
+            } else {
+                false
+            }
+        }
+        if (shouldRetryBusy) {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.DISCOVERY,
+                DiagnosticLevel.WARN,
+                "DISCOVERY_RETRY_BUSY",
+                "Pemindaian NSD sibuk (ALREADY_ACTIVE); mencoba ulang setelah jeda singkat."
+            )
+            busyRetryScheduler(startBusyRetryDelayMs) {
+                val stillActive = synchronized(stateLock) {
+                    isGenerationActiveLocked(generation) && activeHandle == null
+                }
+                if (stillActive) {
+                    invokeAdapterStartDiscovery(generation)
+                }
+            }
+            return
+        }
+
         val reason = synchronized(stateLock) {
             if (!isGenerationActiveLocked(generation)) return
             isDesiredActive = false
             activeHandle = null
+            cancelActiveResolveTimeoutLocked()
             currentResolvingServiceName = null
             pendingResolveQueue.clear()
             pendingResolveNames.clear()
@@ -355,6 +401,20 @@ class NsdDiscoveryManager(
     }
 
     private fun invokeAdapterResolve(generation: Long, service: RawDiscoveredService, attemptId: Long) {
+        val timeoutCancel = resolveTimeoutScheduler?.invoke(resolveTimeoutMs) {
+            handleResolveTimeout(generation, attemptId, service.serviceName)
+        }
+        synchronized(stateLock) {
+            if (!isGenerationActiveLocked(generation) ||
+                activeResolveAttemptIds[service.serviceName] != attemptId
+            ) {
+                timeoutCancel?.invoke()
+                return
+            }
+            cancelActiveResolveTimeoutLocked()
+            activeResolveTimeoutCancel = timeoutCancel
+        }
+
         val resolveCallback = object : NsdResolveCallback {
             override fun onServiceResolved(resolved: ResolvedNsdService) {
                 handleServiceResolved(generation, attemptId, service.serviceName, resolved)
@@ -383,6 +443,33 @@ class NsdDiscoveryManager(
         }
     }
 
+    private fun handleResolveTimeout(
+        generation: Long,
+        attemptId: Long,
+        timedOutServiceName: String
+    ) {
+        val nextToResolve = synchronized(stateLock) {
+            if (!isGenerationActiveLocked(generation)) return
+            if (activeResolveAttemptIds[timedOutServiceName] != attemptId) return
+            activeResolveAttemptIds.remove(timedOutServiceName)
+            cancelActiveResolveTimeoutLocked()
+            if (currentResolvingServiceName == timedOutServiceName) {
+                currentResolvingServiceName = null
+            }
+            dequeueNextResolveLocked()
+        }
+        adapter.cancelResolution(timedOutServiceName)
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.DISCOVERY,
+            DiagnosticLevel.WARN,
+            "RESOLVE_TIMEOUT",
+            "Resolusi layanan NSD melewati batas waktu; melanjutkan antrean peer lain."
+        )
+        if (nextToResolve != null) {
+            invokeAdapterResolve(generation, nextToResolve.first, nextToResolve.second)
+        }
+    }
+
     private fun handleServiceResolved(
         generation: Long,
         attemptId: Long,
@@ -394,6 +481,7 @@ class NsdDiscoveryManager(
             // Drop late callbacks for services that were lost or superseded by a newer attempt.
             if (activeResolveAttemptIds[queriedServiceName] != attemptId) return
 
+            cancelActiveResolveTimeoutLocked()
             if (currentResolvingServiceName == queriedServiceName ||
                 currentResolvingServiceName == resolved.serviceName
             ) {
@@ -453,33 +541,58 @@ class NsdDiscoveryManager(
         serviceType: String,
         errorCode: Int
     ) {
+        var shouldScheduleBusyRetry = false
         val nextToResolve = synchronized(stateLock) {
             if (!isGenerationActiveLocked(generation)) return
             if (activeResolveAttemptIds[failedServiceName] != attemptId) return
             activeResolveAttemptIds.remove(failedServiceName)
+            cancelActiveResolveTimeoutLocked()
             if (currentResolvingServiceName == failedServiceName) {
                 currentResolvingServiceName = null
             }
-            // Retry once if NsdManager reported FAILURE_ALREADY_ACTIVE from an overlapping call.
+            // Schedule a single retry if NsdManager reported FAILURE_ALREADY_ACTIVE.
             if (errorCode == NsdManager.FAILURE_ALREADY_ACTIVE &&
-                retriedBusyNames.add(failedServiceName) &&
-                pendingResolveNames.add(failedServiceName)
+                retriedBusyNames.add(failedServiceName)
             ) {
-                pendingResolveQueue.addLast(RawDiscoveredService(failedServiceName, serviceType))
+                shouldScheduleBusyRetry = true
             }
             dequeueNextResolveLocked()
         }
 
-        ShareLishDiagnostics.record(
-            DiagnosticCategory.DISCOVERY,
-            DiagnosticLevel.WARN,
-            "RESOLVE_FAILED_$errorCode",
-            "Resolusi layanan NSD gagal (kode=$errorCode)."
-        )
+        if (shouldScheduleBusyRetry) {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.DISCOVERY,
+                DiagnosticLevel.WARN,
+                "RESOLVE_RETRY_BUSY",
+                "Resolusi layanan NSD sibuk (ALREADY_ACTIVE); menjadwalkan ulang satu kali."
+            )
+            busyRetryScheduler(busyRetryDelayMs) {
+                val retryNext = synchronized(stateLock) {
+                    if (!isGenerationActiveLocked(generation)) return@busyRetryScheduler
+                    enqueueResolveLocked(RawDiscoveredService(failedServiceName, serviceType))
+                }
+                if (retryNext != null) {
+                    invokeAdapterResolve(generation, retryNext.first, retryNext.second)
+                }
+            }
+        } else {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.DISCOVERY,
+                DiagnosticLevel.WARN,
+                "RESOLVE_FAILED_$errorCode",
+                "Resolusi layanan NSD gagal (kode=$errorCode)."
+            )
+        }
 
         if (nextToResolve != null) {
             invokeAdapterResolve(generation, nextToResolve.first, nextToResolve.second)
         }
+    }
+
+    private fun cancelActiveResolveTimeoutLocked() {
+        val cancel = activeResolveTimeoutCancel
+        activeResolveTimeoutCancel = null
+        cancel?.invoke()
     }
 
     private fun publishDevicesLocked() {
@@ -526,5 +639,8 @@ class NsdDiscoveryManager(
 
     companion object {
         const val ERROR_EXCEPTION = -2002
+        const val DEFAULT_RESOLVE_TIMEOUT_MS = 8_000L
+        const val DEFAULT_BUSY_RETRY_DELAY_MS = 300L
+        const val DEFAULT_START_BUSY_RETRY_DELAY_MS = 350L
     }
 }

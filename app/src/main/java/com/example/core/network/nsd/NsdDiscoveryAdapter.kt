@@ -40,6 +40,8 @@ interface NsdDiscoveryAdapter {
 
     fun cancelPendingResolutions()
 
+    fun cancelResolution(serviceName: String) {}
+
     fun acquireMulticastLock()
     fun releaseMulticastLock()
 }
