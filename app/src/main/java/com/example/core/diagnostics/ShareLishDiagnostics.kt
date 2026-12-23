@@ -20,7 +20,8 @@ enum class DiagnosticCategory {
     RESUME,
     RECOVERY,
     TRUST,
-    SERVICE
+    SERVICE,
+    CRASH
 }
 
 enum class DiagnosticLevel {
@@ -145,20 +146,27 @@ class ShareLishDiagnosticLog(
     fun exportReport(
         appVersion: String,
         sdkInt: Int,
-        deviceLabel: String = "Android"
+        deviceLabel: String = "Android",
+        lastCrashReport: String? = null
     ): String {
         if (!enabled) return ""
         val entries = snapshot()
         val generatedAt = ISO_FORMATTER.format(Instant.ofEpochMilli(clock()))
         val safeDevice = ShareLishDiagnosticSanitizer.sanitizeMessage(deviceLabel).ifBlank { "Android" }
-        val sb = StringBuilder(entries.size * 96 + 256)
+        val sb = StringBuilder(entries.size * 96 + 512)
         sb.appendLine("ShareLish Diagnostic Report (DEBUG ONLY)")
         sb.appendLine("generated_at_utc=$generatedAt")
         sb.appendLine("app_version=$appVersion")
         sb.appendLine("android_api=$sdkInt")
         sb.appendLine("device=$safeDevice")
         sb.appendLine("privacy_notice=Tanpa private key, token sesi, password, isi file, IP, atau port.")
+        sb.appendLine("has_saved_crash=${!lastCrashReport.isNullOrBlank()}")
         sb.appendLine("entry_count=${entries.size}")
+        if (!lastCrashReport.isNullOrBlank()) {
+            sb.appendLine("--- LAST_SAVED_CRASH ---")
+            sb.appendLine(lastCrashReport.trim())
+            sb.appendLine("--- END_LAST_SAVED_CRASH ---")
+        }
         sb.appendLine("---")
         if (entries.isEmpty()) {
             sb.appendLine("(Belum ada catatan diagnostik pada sesi ini.)")
@@ -192,9 +200,39 @@ class ShareLishDiagnosticLog(
  */
 object ShareLishDiagnostics {
     private val delegate = ShareLishDiagnosticLog(enabled = BuildConfig.DEBUG)
+    @Volatile
+    private var crashRecorder: DebugCrashRecorder? = null
+    private val _hasSavedCrash = MutableStateFlow(false)
+    val hasSavedCrash: StateFlow<Boolean> = _hasSavedCrash.asStateFlow()
 
     val isEnabled: Boolean get() = delegate.isEnabled
     val eventCount: StateFlow<Int> get() = delegate.eventCount
+
+    fun attachCrashRecorder(recorder: DebugCrashRecorder) {
+        if (!isEnabled || !recorder.isEnabled) return
+        crashRecorder = recorder
+        val saved = recorder.loadSavedCrashReport()
+        if (!saved.isNullOrBlank()) {
+            _hasSavedCrash.value = true
+            val exceptionLine = saved.lineSequence()
+                .firstOrNull { it.startsWith("exception=") }
+                ?.removePrefix("exception=")
+                ?.substringAfterLast('.')
+                .orEmpty()
+            val messageLine = saved.lineSequence()
+                .firstOrNull { it.startsWith("message=") }
+                ?.removePrefix("message=")
+                .orEmpty()
+            record(
+                DiagnosticCategory.CRASH,
+                DiagnosticLevel.ERROR,
+                "LAST_CRASH_RESTORED",
+                "Crash sebelumnya terdeteksi ($exceptionLine): $messageLine"
+            )
+        } else {
+            _hasSavedCrash.value = false
+        }
+    }
 
     fun record(
         category: DiagnosticCategory,
@@ -205,10 +243,28 @@ object ShareLishDiagnostics {
         delegate.record(category, level, code, message)
     }
 
+    fun recordNonFatal(
+        category: DiagnosticCategory,
+        component: String,
+        throwable: Throwable,
+        code: String = "NON_FATAL"
+    ) {
+        if (!isEnabled) return
+        val summary = DebugCrashRecorder.summarizeNonFatal(component, throwable)
+        delegate.record(category, DiagnosticLevel.ERROR, code, summary)
+    }
+
+    fun loadSavedCrashReport(): String? {
+        if (!isEnabled) return null
+        return crashRecorder?.loadSavedCrashReport()
+    }
+
     fun snapshot(): List<DiagnosticEvent> = delegate.snapshot()
 
     fun clear() {
         delegate.clear()
+        crashRecorder?.clearSavedCrashReport()
+        _hasSavedCrash.value = false
     }
 
     fun exportReport(
@@ -218,6 +274,7 @@ object ShareLishDiagnostics {
     ): String = delegate.exportReport(
         appVersion = appVersion,
         sdkInt = sdkInt,
-        deviceLabel = deviceLabel
+        deviceLabel = deviceLabel,
+        lastCrashReport = loadSavedCrashReport()
     )
 }

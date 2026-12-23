@@ -7,7 +7,9 @@ import android.content.Intent
 import android.os.Binder
 import android.os.Build
 import android.os.IBinder
+import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import com.example.R
 import com.example.ShareLishApplication
 import com.example.core.common.AppContainer
 import com.example.core.diagnostics.DiagnosticCategory
@@ -58,21 +60,46 @@ class ShareLishTransferService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        TransferNotificationBuilder.ensureChannels(this)
+        runCatching {
+            TransferNotificationBuilder.ensureChannels(this)
+        }.onFailure { throwable ->
+            ShareLishDiagnostics.recordNonFatal(
+                category = DiagnosticCategory.SERVICE,
+                component = "ShareLishTransferService.onCreate",
+                throwable = throwable,
+                code = "FGS_CHANNEL_ERR"
+            )
+        }
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.SERVICE,
+            DiagnosticLevel.INFO,
+            "FGS_CREATED",
+            "ShareLishTransferService dibuat."
+        )
         appContainer.transferServiceController.markServiceRunning(true)
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        when (intent?.action) {
+        val action = intent?.action ?: ACTION_START_OR_SYNC
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.SERVICE,
+            DiagnosticLevel.INFO,
+            "FGS_START_CMD",
+            "onStartCommand action=${action.substringAfterLast('.')}"
+        )
+        when (action) {
             ACTION_CANCEL_TRANSFER -> {
-                promoteToForegroundIfNeeded(TransferNotificationBuilder.buildPlaceholderNotification(this))
+                promoteToForegroundIfNeeded(buildSafePlaceholderNotification())
                 handleCancelRequested("Transfer dibatalkan dari notifikasi.")
                 return START_NOT_STICKY
             }
 
             ACTION_STOP_IF_IDLE -> {
+                if (!foregroundPromoted && appContainer.transferServiceController.isPendingForegroundStart()) {
+                    promoteToForegroundIfNeeded(buildSafePlaceholderNotification())
+                }
                 if (!appContainer.transferRepository.transferState.value.isActive) {
                     stopServiceCleanly()
                 }
@@ -81,15 +108,12 @@ class ShareLishTransferService : Service() {
 
             else -> {
                 val initialState = appContainer.transferRepository.transferState.value
-                val initialNotif = TransferNotificationState.fromSessionState(initialState)
-                    ?.takeIf { it.isOngoing }
-                    ?.let { TransferNotificationBuilder.buildOngoingNotification(this, it) }
-                    ?: TransferNotificationBuilder.buildPlaceholderNotification(this)
-
+                val initialNotif = buildSafeInitialNotification(initialState)
                 promoteToForegroundIfNeeded(initialNotif)
+                val deferredStop = appContainer.transferServiceController.consumePendingStop()
                 startObservingIfNeeded()
 
-                if (!initialState.isActive && !sawActiveTransferInThisRun) {
+                if ((deferredStop || !initialState.isActive) && !sawActiveTransferInThisRun) {
                     stopServiceCleanly()
                 }
                 return START_NOT_STICKY
@@ -160,7 +184,17 @@ class ShareLishTransferService : Service() {
             summaryPostedForCurrentRun = false
             val notifState = TransferNotificationState.fromSessionState(state) ?: return
             if (notificationThrottle.shouldPublish(notifState)) {
-                val notification = TransferNotificationBuilder.buildOngoingNotification(this, notifState)
+                val notification = runCatching {
+                    TransferNotificationBuilder.buildOngoingNotification(this, notifState)
+                }.getOrElse { throwable ->
+                    ShareLishDiagnostics.recordNonFatal(
+                        category = DiagnosticCategory.SERVICE,
+                        component = "ShareLishTransferService.notify",
+                        throwable = throwable,
+                        code = "FGS_NOTIF_BUILD_ERR"
+                    )
+                    buildSafePlaceholderNotification()
+                }
                 if (!foregroundPromoted) {
                     promoteToForegroundIfNeeded(notification)
                 } else {
@@ -262,6 +296,37 @@ class ShareLishTransferService : Service() {
         }
     }
 
+    private fun buildSafeInitialNotification(state: TransferSessionState): android.app.Notification {
+        return runCatching {
+            TransferNotificationState.fromSessionState(state)
+                ?.takeIf { it.isOngoing }
+                ?.let { TransferNotificationBuilder.buildOngoingNotification(this, it) }
+                ?: TransferNotificationBuilder.buildPlaceholderNotification(this)
+        }.getOrElse { throwable ->
+            ShareLishDiagnostics.recordNonFatal(
+                category = DiagnosticCategory.SERVICE,
+                component = "ShareLishTransferService.initNotif",
+                throwable = throwable,
+                code = "FGS_INIT_NOTIF_ERR"
+            )
+            buildSafePlaceholderNotification()
+        }
+    }
+
+    private fun buildSafePlaceholderNotification(): android.app.Notification {
+        return runCatching {
+            TransferNotificationBuilder.buildPlaceholderNotification(this)
+        }.getOrElse {
+            NotificationCompat.Builder(this, TransferNotificationPolicy.CHANNEL_ONGOING_ID)
+                .setSmallIcon(R.drawable.ic_stat_sharelish)
+                .setContentTitle("ShareLish")
+                .setContentText("Menjaga sesi transfer aman…")
+                .setOngoing(true)
+                .setSilent(true)
+                .build()
+        }
+    }
+
     private fun promoteToForegroundIfNeeded(notification: android.app.Notification) {
         val fgsType = TransferNotificationPolicy.foregroundServiceTypeForSdk(Build.VERSION.SDK_INT)
         runCatching {
@@ -272,16 +337,24 @@ class ShareLishTransferService : Service() {
                 fgsType
             )
             foregroundPromoted = true
+            appContainer.transferServiceController.markForegroundPromoted(true)
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.SERVICE,
+                DiagnosticLevel.OK,
+                "FGS_PROMOTED",
+                "Layanan foreground transfer aktif."
+            )
         }.onFailure { throwable ->
             // Gracefully stop rather than crashing if OS denies foreground promotion
             foregroundPromoted = false
-            ShareLishDiagnostics.record(
-                DiagnosticCategory.SERVICE,
-                DiagnosticLevel.ERROR,
-                "FGS_PROMOTE_DENIED",
-                "Gagal memulai foreground service (${throwable.javaClass.simpleName})."
+            appContainer.transferServiceController.markForegroundPromoted(false)
+            ShareLishDiagnostics.recordNonFatal(
+                category = DiagnosticCategory.SERVICE,
+                component = "ShareLishTransferService.promote",
+                throwable = throwable,
+                code = "FGS_PROMOTE_DENIED"
             )
-            stopSelf()
+            stopServiceCleanly()
         }
     }
 
@@ -307,6 +380,12 @@ class ShareLishTransferService : Service() {
             foregroundPromoted = false
         }
         appContainer.transferServiceController.markServiceRunning(false)
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.SERVICE,
+            DiagnosticLevel.INFO,
+            "FGS_STOP_CLEAN",
+            "ShareLishTransferService berhenti dengan aman."
+        )
         stopSelf()
     }
 

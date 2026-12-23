@@ -41,7 +41,9 @@ import com.example.domain.repository.TransferRepository
 import java.io.IOException
 import java.net.Socket
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -100,8 +102,16 @@ class DefaultTransferRepository(
     private var pendingApprovalTransferId: String? = null
     private var lastJournalWriteMillis: Long = 0L
     private var activeTransferStartedAtMillis: Long = 0L
+    private val journalExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        ShareLishDiagnostics.recordNonFatal(
+            category = DiagnosticCategory.RECOVERY,
+            component = "TransferRepository.journal",
+            throwable = throwable,
+            code = "JOURNAL_ERR"
+        )
+    }
     private val journalScope = kotlinx.coroutines.CoroutineScope(
-        kotlinx.coroutines.SupervisorJob() + dispatchers.io
+        kotlinx.coroutines.SupervisorJob() + dispatchers.io + journalExceptionHandler
     )
 
     override fun onSessionSecurityEstablished(binding: SessionSecurityBinding) {
@@ -624,9 +634,26 @@ class DefaultTransferRepository(
         session: ActiveConnectionSession,
         localDeviceId: String
     ) {
-        val input = socket.getInputStream()
-        val output = socket.getOutputStream()
         val writer = streamWriter ?: return
+        val (input, output) = try {
+            socket.getInputStream() to socket.getOutputStream()
+        } catch (e: IOException) {
+            ShareLishDiagnostics.recordNonFatal(
+                category = DiagnosticCategory.TRANSFER,
+                component = "TransferRepository.recvStreams",
+                throwable = e,
+                code = "RECV_STREAM_OPEN_ERR"
+            )
+            handleReceiverDisconnect(session.peerDisplayName)
+            return
+        }
+
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.TRANSFER,
+            DiagnosticLevel.INFO,
+            "RECV_SESSION_START",
+            "Loop penerima aktif (tls=${session.isTlsEncrypted})."
+        )
 
         try {
             while (!socket.isClosed) {
@@ -639,24 +666,50 @@ class DefaultTransferRepository(
 
                 when (frame.type) {
                     ProtocolMessageType.TRANSFER_MANIFEST -> {
-                        val result = fileTransferEngine.receiveTransfer(
-                            manifestFrame = frame,
-                            input = input,
-                            output = output,
-                            localDeviceId = localDeviceId,
-                            sessionId = session.sessionId,
-                            peerName = session.peerDisplayName,
-                            storageWriter = writer,
-                            cancellationManager = cancellationManager,
-                            onRequestApproval = { offer ->
-                                awaitReceiverApproval(offer)
-                            },
-                            onStateChanged = { state ->
-                                applyTransferState(state)
-                            },
-                            isTlsEncrypted = session.isTlsEncrypted,
-                            tlsProtocol = session.tlsProtocol.orEmpty()
+                        ShareLishDiagnostics.record(
+                            DiagnosticCategory.TRANSFER,
+                            DiagnosticLevel.INFO,
+                            "RECV_MANIFEST_RECEIVED",
+                            "Manifest transfer masuk diterima."
                         )
+                        val result = try {
+                            fileTransferEngine.receiveTransfer(
+                                manifestFrame = frame,
+                                input = input,
+                                output = output,
+                                localDeviceId = localDeviceId,
+                                sessionId = session.sessionId,
+                                peerName = session.peerDisplayName,
+                                storageWriter = writer,
+                                cancellationManager = cancellationManager,
+                                onRequestApproval = { offer ->
+                                    awaitReceiverApproval(offer)
+                                },
+                                onStateChanged = { state ->
+                                    applyTransferState(state)
+                                },
+                                isTlsEncrypted = session.isTlsEncrypted,
+                                tlsProtocol = session.tlsProtocol.orEmpty()
+                            )
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            ShareLishDiagnostics.recordNonFatal(
+                                category = DiagnosticCategory.TRANSFER,
+                                component = "TransferRepository.receive",
+                                throwable = e,
+                                code = "RECV_UNEXPECTED_ERR"
+                            )
+                            val failed = TransferSessionState.Failed(
+                                peerName = session.peerDisplayName,
+                                errorCode = TransferErrorCode.IO_ERROR,
+                                message = "Penerimaan file gagal (${e.javaClass.simpleName}). File sementara dibersihkan.",
+                                completedFileCount = 0,
+                                totalFileCount = 0
+                            )
+                            applyTransferState(failed)
+                            failed
+                        }
                         clearJournalSafely()
                         recordHistoryIfTerminal(result)
                     }
@@ -666,7 +719,7 @@ class DefaultTransferRepository(
                         val manifest = runCatching {
                             ResumeProtocolCodec.decodeResumeManifest(frame.payload)
                         }.getOrNull() ?: continue
-                        val journal = store.readResumableJournal(manifest.transferId) ?: continue
+                        val journal = runCatching { store.readResumableJournal(manifest.transferId) }.getOrNull() ?: continue
                         val securityBinding = activeSecurityBindings[session.sessionId]
                         if (!session.isTlsEncrypted || securityBinding == null) continue
                         val handshake = ResumeHandshakeContext(
@@ -709,6 +762,15 @@ class DefaultTransferRepository(
                                     listOf(summary) + list.filterNot { it.id == summary.id }.take(49)
                                 }
                             }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            ShareLishDiagnostics.recordNonFatal(
+                                category = DiagnosticCategory.RESUME,
+                                component = "TransferRepository.resume",
+                                throwable = e,
+                                code = "RESUME_RECV_ERR"
+                            )
                         } finally {
                             activeResumeIds.remove(journal.transferId)
                             serviceController.stopWhenIdle()
@@ -742,6 +804,12 @@ class DefaultTransferRepository(
                 }
             }
         } finally {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.TRANSFER,
+                DiagnosticLevel.INFO,
+                "RECV_SESSION_END",
+                "Loop penerima selesai."
+            )
             sessionMutex.withLock {
                 pendingApprovalDeferred?.cancel()
                 pendingApprovalDeferred = null

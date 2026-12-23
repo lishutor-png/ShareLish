@@ -4,7 +4,7 @@ enum class StorageFolderOption(
     val storageKey: String,
     val relativeDisplayPath: String
 ) {
-    DOWNLOADS("downloads", "Downloads/ShareLish"),
+    DOWNLOADS("downloads", "Download/ShareLish"),
     DOCUMENTS("documents", "Documents/ShareLish"),
     APP_SPECIFIC("app_specific", "Android/data/ShareLish/files");
 

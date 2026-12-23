@@ -1,5 +1,7 @@
 package com.example.core.transfer
 
+import com.example.core.diagnostics.DiagnosticCategory
+import com.example.core.diagnostics.ShareLishDiagnostics
 import com.example.core.network.tcp.FrameReadBuffer
 import com.example.core.network.tcp.FrameWriteBuffer
 import com.example.core.network.tcp.ProtocolErrorCode
@@ -403,7 +405,23 @@ class FileTransferEngine(
 
                 when (verifyFrame.type) {
                     ProtocolMessageType.FILE_VERIFIED -> {
-                        val fields = TransferProtocol.decodeFields(verifyFrame.payload, 3)
+                        val fields = try {
+                            TransferProtocol.decodeFields(verifyFrame.payload, 3)
+                        } catch (e: ProtocolException) {
+                            ShareLishDiagnostics.recordNonFatal(
+                                DiagnosticCategory.TRANSFER,
+                                "FileTransferEngine.send.verify",
+                                e,
+                                "SEND_VERIFY_MALFORMED"
+                            )
+                            return TransferSessionState.Failed(
+                                peerName = peerName,
+                                errorCode = TransferErrorCode.PROTOCOL_ERROR,
+                                message = "Konfirmasi verifikasi penerima tidak valid.",
+                                completedFileCount = completedCount,
+                                totalFileCount = manifest.fileCount
+                            ).also(onStateChanged)
+                        }
                         val verifiedFileId = fields[0]
                         val savedName = fields[1]
                         val statusTag = fields[2]
@@ -452,17 +470,21 @@ class FileTransferEngine(
                     }
 
                     ProtocolMessageType.FILE_ERROR -> {
-                        val fields = TransferProtocol.decodeFields(verifyFrame.payload, 3)
-                        val code = runCatching { TransferErrorCode.valueOf(fields[1]) }
-                            .getOrDefault(TransferErrorCode.IO_ERROR)
+                        val fields = runCatching {
+                            TransferProtocol.decodeFields(verifyFrame.payload, 3)
+                        }.getOrNull()
+                        val code = fields?.getOrNull(1)
+                            ?.let { runCatching { TransferErrorCode.valueOf(it) }.getOrNull() }
+                            ?: TransferErrorCode.IO_ERROR
+                        val errorMsg = fields?.getOrNull(2).orEmpty().ifBlank { "Penerima melaporkan kegagalan penulisan file." }
                         fileProgressList[index] = fileProgressList[index].copy(
                             status = TransferFileStatus.FAILED,
-                            errorMessage = fields[2]
+                            errorMessage = errorMsg
                         )
                         return TransferSessionState.Failed(
                             peerName = peerName,
                             errorCode = code,
-                            message = fields[2],
+                            message = errorMsg,
                             completedFileCount = completedCount,
                             totalFileCount = manifest.fileCount
                         ).also(onStateChanged)
@@ -679,13 +701,17 @@ class FileTransferEngine(
                 }
 
                 ProtocolMessageType.FILE_ERROR -> {
-                    val fields = TransferProtocol.decodeFields(startFrame.payload, 3)
-                    val code = runCatching { TransferErrorCode.valueOf(fields[1]) }
-                        .getOrDefault(TransferErrorCode.SOURCE_UNREADABLE)
+                    val fields = runCatching {
+                        TransferProtocol.decodeFields(startFrame.payload, 3)
+                    }.getOrNull()
+                    val code = fields?.getOrNull(1)
+                        ?.let { runCatching { TransferErrorCode.valueOf(it) }.getOrNull() }
+                        ?: TransferErrorCode.SOURCE_UNREADABLE
+                    val errorMsg = fields?.getOrNull(2).orEmpty().ifBlank { "Pengirim melaporkan kesalahan file." }
                     return TransferSessionState.Failed(
                         peerName = peerName,
                         errorCode = code,
-                        message = fields[2],
+                        message = errorMsg,
                         completedFileCount = completedCount,
                         totalFileCount = manifest.fileCount
                     ).also(onStateChanged)
@@ -743,6 +769,12 @@ class FileTransferEngine(
                     totalFileCount = manifest.fileCount
                 ).also(onStateChanged)
             } catch (e: IOException) {
+                ShareLishDiagnostics.recordNonFatal(
+                    DiagnosticCategory.TRANSFER,
+                    "FileTransferEngine.openStaged",
+                    e,
+                    "RECV_OPEN_IO_ERR"
+                )
                 sendFileErrorBestEffort(
                     output, localDeviceId, sessionId, manifest.transferId, entry.fileId,
                     TransferErrorCode.IO_ERROR, e.message ?: "Gagal membuka file tujuan."
@@ -751,6 +783,25 @@ class FileTransferEngine(
                     peerName = peerName,
                     errorCode = TransferErrorCode.IO_ERROR,
                     message = e.message ?: "Gagal menyiapkan file penyimpanan.",
+                    completedFileCount = completedCount,
+                    totalFileCount = manifest.fileCount
+                ).also(onStateChanged)
+            } catch (e: RuntimeException) {
+                ShareLishDiagnostics.recordNonFatal(
+                    DiagnosticCategory.TRANSFER,
+                    "FileTransferEngine.openStaged",
+                    e,
+                    "RECV_OPEN_RUNTIME_ERR"
+                )
+                val msg = "Gagal menyiapkan penyimpanan untuk '${entry.fileName}' (${e.javaClass.simpleName})."
+                sendFileErrorBestEffort(
+                    output, localDeviceId, sessionId, manifest.transferId, entry.fileId,
+                    TransferErrorCode.IO_ERROR, msg
+                )
+                return TransferSessionState.Failed(
+                    peerName = peerName,
+                    errorCode = TransferErrorCode.IO_ERROR,
+                    message = msg,
                     completedFileCount = completedCount,
                     totalFileCount = manifest.fileCount
                 ).also(onStateChanged)
@@ -1051,10 +1102,56 @@ class FileTransferEngine(
                 ).also(onStateChanged)
             } catch (e: ProtocolException) {
                 stagedHandle.abort()
+                ShareLishDiagnostics.recordNonFatal(
+                    DiagnosticCategory.TRANSFER,
+                    "FileTransferEngine.receive",
+                    e,
+                    "RECV_PROTOCOL_ERR"
+                )
                 return TransferSessionState.Failed(
                     peerName = peerName,
                     errorCode = TransferErrorCode.PROTOCOL_ERROR,
                     message = "Data frame rusak saat menerima '${entry.fileName}'.",
+                    completedFileCount = completedCount,
+                    totalFileCount = manifest.fileCount
+                ).also(onStateChanged)
+            } catch (e: SecurityException) {
+                stagedHandle.abort()
+                ShareLishDiagnostics.recordNonFatal(
+                    DiagnosticCategory.TRANSFER,
+                    "FileTransferEngine.receive",
+                    e,
+                    "RECV_SECURITY_ERR"
+                )
+                val msg = "Akses penyimpanan ditolak saat menyimpan '${entry.fileName}'."
+                sendFileErrorBestEffort(
+                    output, localDeviceId, sessionId, manifest.transferId, entry.fileId,
+                    TransferErrorCode.PATH_TRAVERSAL_BLOCKED, msg
+                )
+                return TransferSessionState.Failed(
+                    peerName = peerName,
+                    errorCode = TransferErrorCode.PATH_TRAVERSAL_BLOCKED,
+                    message = msg,
+                    completedFileCount = completedCount,
+                    totalFileCount = manifest.fileCount
+                ).also(onStateChanged)
+            } catch (e: RuntimeException) {
+                stagedHandle.abort()
+                ShareLishDiagnostics.recordNonFatal(
+                    DiagnosticCategory.TRANSFER,
+                    "FileTransferEngine.receive",
+                    e,
+                    "RECV_RUNTIME_ERR"
+                )
+                val msg = "Gagal memproses '${entry.fileName}' (${e.javaClass.simpleName}). File sementara telah dihapus."
+                sendFileErrorBestEffort(
+                    output, localDeviceId, sessionId, manifest.transferId, entry.fileId,
+                    TransferErrorCode.IO_ERROR, msg
+                )
+                return TransferSessionState.Failed(
+                    peerName = peerName,
+                    errorCode = TransferErrorCode.IO_ERROR,
+                    message = msg,
                     completedFileCount = completedCount,
                     totalFileCount = manifest.fileCount
                 ).also(onStateChanged)

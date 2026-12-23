@@ -21,6 +21,8 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -59,7 +61,15 @@ class TcpServerManager(
     private val sessionChannelListener: SessionChannelListener? = null,
     private val replayGuard: SessionReplayGuard = SessionReplayGuard(clock = clock)
 ) {
-    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io)
+    private val scopeExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        ShareLishDiagnostics.recordNonFatal(
+            category = DiagnosticCategory.TRANSFER,
+            component = "TcpServerManager",
+            throwable = throwable,
+            code = "SRV_COROUTINE_ERR"
+        )
+    }
+    private val scope = CoroutineScope(SupervisorJob() + dispatchers.io + scopeExceptionHandler)
     private val lifecycleMutex = Mutex()
     private val activeConnections = AtomicInteger(0)
 
@@ -189,6 +199,15 @@ class TcpServerManager(
             scope.launch {
                 try {
                     handleClientConnection(clientSocket)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    ShareLishDiagnostics.recordNonFatal(
+                        category = DiagnosticCategory.TRANSFER,
+                        component = "TcpServerManager.client",
+                        throwable = e,
+                        code = "SRV_CLIENT_ERR"
+                    )
                 } finally {
                     activeConnections.decrementAndGet()
                     runCatching { clientSocket.close() }
@@ -249,10 +268,19 @@ class TcpServerManager(
             }
         }
 
-        socket.soTimeout = readTimeoutMs.toInt()
-        tuneSocketForTransfer(socket)
-        val input = socket.getInputStream()
-        val output = socket.getOutputStream()
+        val (input, output) = try {
+            socket.soTimeout = readTimeoutMs.toInt()
+            tuneSocketForTransfer(socket)
+            socket.getInputStream() to socket.getOutputStream()
+        } catch (e: IOException) {
+            ShareLishDiagnostics.recordNonFatal(
+                category = DiagnosticCategory.NETWORK,
+                component = "TcpServerManager.streams",
+                throwable = e,
+                code = "SRV_STREAM_OPEN_ERR"
+            )
+            return
+        }
 
         // Step 1: Receive HELLO
         val helloFrame = try {
@@ -507,7 +535,14 @@ class TcpServerManager(
 
         // Step 4B (Stage 3C): If first-time or changed-cert peer, wait for sender SAS confirmation BEFORE auth/trust save.
         if (requiresCodeVerification) {
-            socket.soTimeout = approvalTimeoutMs.toInt()
+            val timeoutSet = runCatching { socket.soTimeout = approvalTimeoutMs.toInt() }.isSuccess
+            if (!timeoutSet) {
+                sessionManager.finishSessionIfCurrent(
+                    generation,
+                    ConnectionState.Disconnected(senderDisplayName, "Koneksi terputus saat verifikasi kode.")
+                )
+                return
+            }
             val codeFrame = try {
                 TransferProtocol.readFrame(input)
             } catch (_: IOException) {
@@ -559,7 +594,13 @@ class TcpServerManager(
                     return
                 }
             }
-            socket.soTimeout = readTimeoutMs.toInt()
+            if (runCatching { socket.soTimeout = readTimeoutMs.toInt() }.isFailure) {
+                sessionManager.finishSessionIfCurrent(
+                    generation,
+                    ConnectionState.Disconnected(senderDisplayName, "Koneksi terputus setelah verifikasi kode.")
+                )
+                return
+            }
         }
 
         // Step 5: Verify HMAC-SHA256 challenge-response proof (TLS-bound when TLS is active)
@@ -725,7 +766,19 @@ class TcpServerManager(
 
         // Step 6: Hand off authenticated (and TLS-encrypted) socket to Stage 3B transfer engine if attached
         if (sessionChannelListener != null) {
-            socket.soTimeout = 0
+            if (runCatching { socket.soTimeout = 0 }.isFailure) {
+                sessionManager.finishSessionIfCurrent(
+                    generation,
+                    ConnectionState.Disconnected(senderDisplayName, "Koneksi terputus sebelum sesi transfer dimulai.")
+                )
+                return
+            }
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.TRANSFER,
+                DiagnosticLevel.INFO,
+                "SRV_HANDOFF_START",
+                "Menyerahkan sesi terautentikasi ke mesin transfer penerima."
+            )
             if (tlsInfo != null) {
                 sessionChannelListener.onSessionSecurityEstablished(
                     SessionSecurityBinding(
@@ -743,7 +796,22 @@ class TcpServerManager(
                     localDeviceId = localDeviceId,
                     generation = generation
                 )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                ShareLishDiagnostics.recordNonFatal(
+                    category = DiagnosticCategory.TRANSFER,
+                    component = "TcpServerManager.handoff",
+                    throwable = e,
+                    code = "SRV_HANDOFF_ERR"
+                )
             } finally {
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.TRANSFER,
+                    DiagnosticLevel.INFO,
+                    "SRV_HANDOFF_END",
+                    "Sesi transfer penerima ditutup."
+                )
                 sessionChannelListener.onSessionSecurityClosed(sessionId)
                 sessionManager.finishSessionIfCurrent(
                     generation,
@@ -766,7 +834,13 @@ class TcpServerManager(
         sessionId: String,
         requestId: String
     ) {
-        socket.soTimeout = 0
+        if (runCatching { socket.soTimeout = 0 }.isFailure) {
+            sessionManager.finishSessionIfCurrent(
+                generation,
+                ConnectionState.Disconnected(peerName, "Perangkat pengirim terputus.")
+            )
+            return
+        }
         while (!socket.isClosed) {
             val frame = try {
                 TransferProtocol.readFrame(input)

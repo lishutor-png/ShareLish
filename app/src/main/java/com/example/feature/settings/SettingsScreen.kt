@@ -92,6 +92,7 @@ fun SettingsScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val coroutineScope = rememberCoroutineScope()
     val diagnosticCount by ShareLishDiagnostics.eventCount.collectAsStateWithLifecycle()
+    val hasSavedCrash by ShareLishDiagnostics.hasSavedCrash.collectAsStateWithLifecycle()
     val semantic = ShareLishTheme.semanticColors
 
     LaunchedEffect(uiState.feedback) {
@@ -448,6 +449,14 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = semantic.mutedText
                             )
+                            if (hasSavedCrash) {
+                                Text(
+                                    text = stringResource(R.string.settings_diagnostics_saved_crash),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.testTag("settings_diagnostics_saved_crash_banner")
+                                )
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -500,7 +509,7 @@ fun SettingsScreen(
                                             )
                                         }
                                     },
-                                    enabled = diagnosticCount > 0,
+                                    enabled = diagnosticCount > 0 || hasSavedCrash,
                                     modifier = Modifier.testTag("settings_diagnostics_clear_button"),
                                     shape = MaterialTheme.shapes.medium
                                 ) {

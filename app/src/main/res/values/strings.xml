@@ -118,7 +118,7 @@
     <string name="settings_storage_section">Folder Penyimpanan</string>
     <string name="settings_storage_desc">Lokasi penyimpanan default untuk file dan folder yang diterima.</string>
     <string name="storage_downloads_title">Unduhan</string>
-    <string name="storage_downloads_path">Downloads/ShareLish</string>
+    <string name="storage_downloads_path">Download/ShareLish</string>
     <string name="storage_documents_title">Dokumen</string>
     <string name="storage_documents_path">Documents/ShareLish</string>
     <string name="storage_app_title">Folder Khusus Aplikasi</string>
@@ -476,7 +476,8 @@
 
     <!-- Debug Diagnostic Export (Stage 5A - DEBUG build only) -->
     <string name="settings_diagnostics_title">Diagnostik Pengujian (Debug)</string>
-    <string name="settings_diagnostics_desc">Mencatat tahapan koneksi, TLS, autentikasi, transfer, verifikasi, dan pemulihan secara lokal di memori. Tidak mencatat private key, token sesi, password, isi file, IP, atau port.</string>
+    <string name="settings_diagnostics_desc">Mencatat tahapan koneksi, TLS, autentikasi, transfer, verifikasi, dan pemulihan secara lokal di memori. Crash terakhir (debug) disimpan tersanitasi agar tetap dapat diekspor setelah restart. Tidak mencatat private key, token sesi, password, isi file, IP, atau port.</string>
+    <string name="settings_diagnostics_saved_crash">Terdeteksi catatan crash tersanitasi dari sesi sebelumnya. Ketuk Ekspor Laporan untuk melihat stack trace lengkap.</string>
     <string name="settings_diagnostics_count">%1$d catatan sesi tersedia</string>
     <string name="settings_diagnostics_export">Ekspor Laporan</string>
     <string name="settings_diagnostics_clear">Bersihkan Log</string>

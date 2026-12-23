@@ -764,7 +764,7 @@ class AndroidShareLishStorageTarget(
                 }
 
                 val collectionUri = mediaStoreCollectionUri(option)
-                val relativePath = option.relativeDisplayPath + "/"
+                val relativePath = mediaStoreRelativePath(option)
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, finalDisplayName)
                     put(MediaStore.MediaColumns.MIME_TYPE, mimeType.ifBlank { "application/octet-stream" })
@@ -772,8 +772,14 @@ class AndroidShareLishStorageTarget(
                     put(MediaStore.MediaColumns.IS_PENDING, 1)
                 }
                 val resolver = context.contentResolver
-                val pendingUri = resolver.insert(collectionUri, values)
-                    ?: throw MediaStorePublishException("Gagal menyiapkan file tujuan di penyimpanan perangkat.")
+                val pendingUri = try {
+                    resolver.insert(collectionUri, values)
+                } catch (e: RuntimeException) {
+                    throw MediaStorePublishException(
+                        "Gagal menyiapkan file tujuan di penyimpanan perangkat (${e.javaClass.simpleName}).",
+                        e
+                    )
+                } ?: throw MediaStorePublishException("Gagal menyiapkan file tujuan di penyimpanan perangkat.")
                 try {
                     resolver.openOutputStream(pendingUri, "w")?.use { outStream ->
                         FileInputStream(stagingFile).use { inStream ->
@@ -879,7 +885,7 @@ class AndroidShareLishStorageTarget(
         }
 
         val collectionUri = mediaStoreCollectionUri(option)
-        val relativePath = option.relativeDisplayPath + "/"
+        val relativePath = mediaStoreRelativePath(option)
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, finalDisplayName)
             put(MediaStore.MediaColumns.MIME_TYPE, mimeType.ifBlank { "application/octet-stream" })
@@ -888,13 +894,26 @@ class AndroidShareLishStorageTarget(
         }
 
         val resolver = context.contentResolver
-        val pendingUri = resolver.insert(collectionUri, values)
-            ?: throw MediaStorePublishException("Gagal menyiapkan file tujuan di penyimpanan perangkat.")
-        val rawOutput = resolver.openOutputStream(pendingUri, "w")
-            ?: run {
-                runCatching { resolver.delete(pendingUri, null, null) }
-                throw MediaStorePublishException("Gagal membuka stream penulisan file.")
-            }
+        val pendingUri = try {
+            resolver.insert(collectionUri, values)
+        } catch (e: RuntimeException) {
+            throw MediaStorePublishException(
+                "Gagal menyiapkan file tujuan di penyimpanan perangkat (${e.javaClass.simpleName}).",
+                e
+            )
+        } ?: throw MediaStorePublishException("Gagal menyiapkan file tujuan di penyimpanan perangkat.")
+        val rawOutput = try {
+            resolver.openOutputStream(pendingUri, "w")
+        } catch (e: Exception) {
+            runCatching { resolver.delete(pendingUri, null, null) }
+            throw MediaStorePublishException(
+                "Gagal membuka stream penulisan file (${e.javaClass.simpleName}).",
+                e
+            )
+        } ?: run {
+            runCatching { resolver.delete(pendingUri, null, null) }
+            throw MediaStorePublishException("Gagal membuka stream penulisan file.")
+        }
         val bos = BufferedOutputStream(rawOutput, bufferSizeBytes.coerceAtLeast(4 * 1024))
 
         return object : StagedFileWriteHandle {
@@ -924,7 +943,15 @@ class AndroidShareLishStorageTarget(
                 val publishValues = ContentValues().apply {
                     put(MediaStore.MediaColumns.IS_PENDING, 0)
                 }
-                val updated = resolver.update(pendingUri, publishValues, null, null)
+                val updated = try {
+                    resolver.update(pendingUri, publishValues, null, null)
+                } catch (e: RuntimeException) {
+                    runCatching { resolver.delete(pendingUri, null, null) }
+                    throw MediaStorePublishException(
+                        "Gagal menyelesaikan penyimpanan file di folder tujuan (${e.javaClass.simpleName}).",
+                        e
+                    )
+                }
                 if (updated <= 0) {
                     runCatching { resolver.delete(pendingUri, null, null) }
                     throw MediaStorePublishException("Gagal menyelesaikan penyimpanan file di folder tujuan.")
@@ -970,10 +997,19 @@ class AndroidShareLishStorageTarget(
         }
     }
 
+    private fun mediaStoreRelativePath(option: StorageFolderOption): String {
+        val rootDir = when (option) {
+            StorageFolderOption.DOWNLOADS -> Environment.DIRECTORY_DOWNLOADS
+            StorageFolderOption.DOCUMENTS -> Environment.DIRECTORY_DOCUMENTS
+            StorageFolderOption.APP_SPECIFIC -> Environment.DIRECTORY_DOWNLOADS
+        }
+        return "$rootDir/ShareLish/"
+    }
+
     private fun findMediaStoreUri(option: StorageFolderOption, fileName: String): Uri? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
         val collection = mediaStoreCollectionUri(option)
-        val relativePath = option.relativeDisplayPath + "/"
+        val relativePath = mediaStoreRelativePath(option)
         val projection = arrayOf(MediaStore.MediaColumns._ID)
         val selection = "${MediaStore.MediaColumns.DISPLAY_NAME} = ? AND ${MediaStore.MediaColumns.RELATIVE_PATH} = ?"
         val args = arrayOf(fileName, relativePath)
