@@ -170,12 +170,13 @@ class AndroidNsdDiscoveryAdapter(
                     runCatching { manager.unregisterServiceInfoCallback(this) }
                 }
                 callback.onServiceResolved(
-                    ResolvedNsdService(
-                        serviceName = serviceInfo.serviceName.orEmpty().ifBlank { serviceKey },
-                        serviceType = serviceInfo.serviceType.orEmpty(),
-                        hostAddress = host,
+                    buildResolvedService(
+                        serviceInfo = serviceInfo,
+                        serviceKey = serviceKey,
+                        fallbackServiceType = queryInfo.serviceType.orEmpty(),
+                        host = host,
                         port = port,
-                        attributes = extractTxtAttributes(serviceInfo)
+                        path = "callback"
                     )
                 )
             }
@@ -225,17 +226,45 @@ class AndroidNsdDiscoveryAdapter(
                     "Alamat kandidat peer dipilih (legacy, jenis=${classifyHostKind(selected)})."
                 )
                 callback.onServiceResolved(
-                    ResolvedNsdService(
-                        serviceName = serviceInfo.serviceName.orEmpty().ifBlank { serviceKey },
-                        serviceType = serviceInfo.serviceType.orEmpty(),
-                        hostAddress = host,
+                    buildResolvedService(
+                        serviceInfo = serviceInfo,
+                        serviceKey = serviceKey,
+                        fallbackServiceType = queryInfo.serviceType.orEmpty(),
+                        host = host,
                         port = serviceInfo.port,
-                        attributes = extractTxtAttributes(serviceInfo)
+                        path = "legacy"
                     )
                 )
             }
         }
         manager.resolveService(queryInfo, listener)
+    }
+
+    private fun buildResolvedService(
+        serviceInfo: NsdServiceInfo,
+        serviceKey: String,
+        fallbackServiceType: String,
+        host: String,
+        port: Int,
+        path: String
+    ): ResolvedNsdService {
+        val rawResolvedType = serviceInfo.serviceType.orEmpty().trim()
+        val usedFallback = rawResolvedType.isEmpty()
+        val effectiveRawType = if (usedFallback) fallbackServiceType else rawResolvedType
+        val normalizedType = NsdServiceValidator.normalizeServiceType(effectiveRawType)
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.DISCOVERY,
+            DiagnosticLevel.INFO,
+            "RESOLVE_TYPE_NORMALIZED",
+            "Format serviceType dinormalisasi (path=$path raw=${NsdServiceValidator.sanitizeDiagnosticServiceType(rawResolvedType)} normalized=${NsdServiceValidator.sanitizeDiagnosticServiceType(normalizedType)} fallback=$usedFallback api=${ShareLishDiagnostics.safeApiLevel()})."
+        )
+        return ResolvedNsdService(
+            serviceName = serviceInfo.serviceName.orEmpty().ifBlank { serviceKey },
+            serviceType = effectiveRawType,
+            hostAddress = host,
+            port = port,
+            attributes = extractTxtAttributes(serviceInfo)
+        )
     }
 
     override fun cancelPendingResolutions() {

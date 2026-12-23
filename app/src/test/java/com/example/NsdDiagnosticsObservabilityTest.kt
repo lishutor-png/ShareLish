@@ -262,6 +262,66 @@ class NsdDiagnosticsObservabilityTest {
         assertFalse(report.contains("42346"))
     }
 
+    @Test
+    fun `unsupported serviceType rejection logs normalized type safely without IP or port`() = runTest {
+        val adapter = FakeDiscoveryAdapter()
+        val manager = NsdDiscoveryManager(adapter = adapter)
+
+        manager.startDiscovery("self_dev_05")
+        val cb = requireNotNull(adapter.lastDiscoveryCallback)
+        cb.onDiscoveryStarted(NsdServiceConfiguration.SERVICE_TYPE)
+
+        // 1) Unsupported serviceType rejected with safe diagnostic detail (no IP/port).
+        cb.onServiceFound(RawDiscoveredService("Other-Service", NsdServiceConfiguration.SERVICE_TYPE))
+        requireNotNull(adapter.lastResolveCallback).onServiceResolved(
+            ResolvedNsdService(
+                serviceName = "Other-Service",
+                serviceType = "._http._tcp",
+                hostAddress = "10.0.0.99",
+                port = 49999,
+                attributes = mapOf(
+                    NsdServiceConfiguration.TXT_KEY_VERSION to NsdServiceConfiguration.PROTOCOL_VERSION,
+                    NsdServiceConfiguration.TXT_KEY_DEVICE_ID to "other_peer_01",
+                    NsdServiceConfiguration.TXT_KEY_DEVICE_NAME to "Other"
+                )
+            )
+        )
+
+        // 2) Legacy API 26-33 leading-dot ShareLish serviceType accepted cleanly.
+        cb.onServiceFound(RawDiscoveredService("Poco M4 Pro", NsdServiceConfiguration.SERVICE_TYPE))
+        requireNotNull(adapter.lastResolveCallback).onServiceResolved(
+            ResolvedNsdService(
+                serviceName = "Poco M4 Pro",
+                serviceType = "._sharelish._tcp",
+                hostAddress = "10.0.0.42",
+                port = 48888,
+                attributes = mapOf(
+                    NsdServiceConfiguration.TXT_KEY_VERSION to NsdServiceConfiguration.PROTOCOL_VERSION,
+                    NsdServiceConfiguration.TXT_KEY_DEVICE_ID to "peer_poco_m4",
+                    NsdServiceConfiguration.TXT_KEY_DEVICE_NAME to "Poco M4 Pro"
+                )
+            )
+        )
+
+        val report = ShareLishDiagnostics.exportReport(
+            appVersion = "1.0.0-debug",
+            sdkInt = 33,
+            deviceLabel = "Xiaomi Poco M4 Pro"
+        )
+        val codes = ShareLishDiagnostics.snapshot().map { it.code }.toSet()
+
+        assertTrue(codes.contains("RESOLVE_FAILED"))
+        assertTrue(codes.contains("RESOLVE_SUCCEEDED"))
+        assertTrue(report.contains("UNSUPPORTED_SERVICE_TYPE"))
+        assertTrue(report.contains("raw_type=._http._tcp"))
+        assertTrue(report.contains("normalized_type=_http._tcp."))
+        assertTrue(report.contains("active_peers=1"))
+        assertFalse(report.contains("10.0.0.99"))
+        assertFalse(report.contains("49999"))
+        assertFalse(report.contains("10.0.0.42"))
+        assertFalse(report.contains("48888"))
+    }
+
     private class FakeDiscoveryHandle : NsdDiscoveryHandle
 
     private class FakeDiscoveryAdapter : NsdDiscoveryAdapter {

@@ -561,11 +561,20 @@ class NsdDiscoveryManager(
 
                 is ServiceValidationResult.Invalid -> {
                     if (validation.reason != InvalidServiceReason.SELF_DEVICE) {
+                        val safeRawType = NsdServiceValidator.sanitizeDiagnosticServiceType(resolved.serviceType)
+                        val safeNormalizedType = NsdServiceValidator.sanitizeDiagnosticServiceType(
+                            NsdServiceValidator.normalizeServiceType(resolved.serviceType)
+                        )
+                        val typeDetail = if (validation.reason == InvalidServiceReason.UNSUPPORTED_SERVICE_TYPE) {
+                            " raw_type=$safeRawType normalized_type=$safeNormalizedType"
+                        } else {
+                            ""
+                        }
                         ShareLishDiagnostics.record(
                             DiagnosticCategory.DISCOVERY,
                             DiagnosticLevel.WARN,
                             "RESOLVE_FAILED",
-                            "Layanan diabaikan saat validasi resolusi (reason=${validation.reason.name} api=${ShareLishDiagnostics.safeApiLevel()})."
+                            "Layanan diabaikan saat validasi resolusi (reason=${validation.reason.name}$typeDetail api=${ShareLishDiagnostics.safeApiLevel()})."
                         )
                     }
                 }

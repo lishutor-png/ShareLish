@@ -159,4 +159,78 @@ class NsdServiceValidatorTest {
             )
         }
     }
+
+    @Test
+    fun `accepts all normalized ShareLish serviceType variants including legacy leading dot`() {
+        val acceptedVariants = listOf(
+            "_sharelish._tcp.",
+            "_sharelish._tcp",
+            "._sharelish._tcp",
+            "._sharelish._tcp.",
+            "_sharelish._tcp.local.",
+            "_sharelish._tcp.local",
+            "._sharelish._tcp.local.",
+            "._sharelish._tcp.local",
+            "_SHARELISH._TCP",
+            "_SHARELISH._TCP.",
+            "._ShareLish._Tcp.LOCAL.",
+            "  ._ShareLish._TCP..  ",
+            "_sharelish._tcp.local.."
+        )
+        acceptedVariants.forEach { rawType ->
+            assertEquals(
+                "Expected normalized _sharelish._tcp. for '$rawType'",
+                "_sharelish._tcp.",
+                NsdServiceValidator.normalizeServiceType(rawType)
+            )
+            val result = validator.validateResolvedService(
+                resolved = validResolved(serviceType = rawType),
+                ownDeviceId = "own9999xyz"
+            )
+            assertTrue("Expected Valid for serviceType='$rawType'", result is ServiceValidationResult.Valid)
+        }
+    }
+
+    @Test
+    fun `strictly rejects non-ShareLish and malformed serviceType variants`() {
+        val rejectedVariants = listOf(
+            "",
+            "   ",
+            ".",
+            "...",
+            "local",
+            ".local.",
+            "_http._tcp.",
+            "._http._tcp",
+            "_sharelish._udp.",
+            "_sharelish._tcp.other.",
+            "_sharelish._tcp.local.other.",
+            "_sharelish._tcp.fake.local.",
+            "_sharelish._tcp.local.local.",
+            "_sharelish._tcp._sub._sharelish",
+            "my_sharelish._tcp.",
+            "_sharelish2._tcp.",
+            "_sharelish.._tcp."
+        )
+        rejectedVariants.forEach { rawType ->
+            assertEquals(
+                "Expected UNSUPPORTED_SERVICE_TYPE for '$rawType'",
+                ServiceValidationResult.Invalid(InvalidServiceReason.UNSUPPORTED_SERVICE_TYPE),
+                validator.validateResolvedService(
+                    resolved = validResolved(serviceType = rawType),
+                    ownDeviceId = "own9999xyz"
+                )
+            )
+        }
+    }
+
+    @Test
+    fun `sanitizeDiagnosticServiceType keeps safe chars and masks blank values`() {
+        assertEquals("<empty>", NsdServiceValidator.sanitizeDiagnosticServiceType("   "))
+        assertEquals("._sharelish._tcp", NsdServiceValidator.sanitizeDiagnosticServiceType("._sharelish._tcp"))
+        assertEquals(
+            "_sharelish._tcp_evil",
+            NsdServiceValidator.sanitizeDiagnosticServiceType("_sharelish._tcp evil")
+        )
+    }
 }

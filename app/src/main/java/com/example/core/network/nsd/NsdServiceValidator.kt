@@ -1,5 +1,7 @@
 package com.example.core.network.nsd
 
+import java.util.Locale
+
 /**
  * Validates discovered DNS-SD services before exposing them to the UI or Stage 3 transport layer.
  * Enforces:
@@ -96,16 +98,32 @@ class NsdServiceValidator(
     }
 
     companion object {
+        private val DIAGNOSTIC_TYPE_DISALLOWED_CHARS = Regex("[^A-Za-z0-9._-]")
+        private const val MAX_DIAGNOSTIC_TYPE_LENGTH = 64
+
         fun normalizeServiceType(rawType: String): String {
-            var trimmed = rawType.trim().lowercase()
-            if (trimmed.isEmpty()) return ""
-            if (!trimmed.endsWith(".")) {
-                trimmed = "$trimmed."
+            var normalized = rawType
+                .trim()
+                .lowercase(Locale.ROOT)
+                .trim('.')
+            if (normalized.isEmpty()) return ""
+            if (normalized.endsWith(".local")) {
+                normalized = normalized.removeSuffix(".local").trimEnd('.')
             }
-            if (trimmed.endsWith(".local.")) {
-                trimmed = trimmed.removeSuffix("local.")
-            }
-            return trimmed
+            if (normalized.isEmpty()) return ""
+            return "$normalized."
+        }
+
+        /**
+         * Privacy-safe representation of a serviceType string for diagnostic logs only.
+         * Strips unexpected characters and bounds length; never contains host/IP/port.
+         */
+        fun sanitizeDiagnosticServiceType(rawType: String): String {
+            val cleaned = rawType
+                .trim()
+                .replace(DIAGNOSTIC_TYPE_DISALLOWED_CHARS, "_")
+                .take(MAX_DIAGNOSTIC_TYPE_LENGTH)
+            return cleaned.ifEmpty { "<empty>" }
         }
 
         private fun isUnconnectableHost(host: String): Boolean {
