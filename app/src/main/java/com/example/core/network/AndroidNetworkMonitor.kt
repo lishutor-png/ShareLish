@@ -88,6 +88,7 @@ class AndroidNetworkMonitor(
         var hasWifi = false
         var hasOtherTransport = false
         var hasValidated = false
+        val interfaceKinds = LinkedHashSet<String>()
 
         for (network in candidateNetworks) {
             val capabilities = runCatching {
@@ -97,22 +98,30 @@ class AndroidNetworkMonitor(
             val validated = capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
             if (validated) hasValidated = true
 
-            when {
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI_AWARE) -> {
-                    hasWifi = true
-                }
-
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> {
-                    // Local LAN ethernet can also carry local traffic.
-                    hasWifi = true
-                }
-
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ||
-                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH) ||
-                    capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> {
-                    hasOtherTransport = true
-                }
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) {
+                hasWifi = true
+                interfaceKinds.add("wifi")
+            }
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI_AWARE)) {
+                hasWifi = true
+                interfaceKinds.add("wifi_aware")
+            }
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) {
+                // Local LAN ethernet can also carry local traffic.
+                hasWifi = true
+                interfaceKinds.add("ethernet")
+            }
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) {
+                hasOtherTransport = true
+                interfaceKinds.add("cellular")
+            }
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) {
+                hasOtherTransport = true
+                interfaceKinds.add("bluetooth")
+            }
+            if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                hasOtherTransport = true
+                interfaceKinds.add("vpn")
             }
         }
 
@@ -121,20 +130,26 @@ class AndroidNetworkMonitor(
         } else {
             false
         }
+        if (hasLocalHotspot) {
+            interfaceKinds.add("hotspot_lan")
+        }
+        val safeInterfaceKind = if (interfaceKinds.isEmpty()) "none" else interfaceKinds.joinToString("+")
 
         return when {
             hasWifi || hasLocalHotspot -> NetworkStatus(
                 connectivityStatus = ConnectivityStatus.CONNECTED_WIFI,
                 isWifiConnected = true,
                 isLocalNetworkAvailable = true,
-                isValidated = hasValidated
+                isValidated = hasValidated,
+                interfaceKind = safeInterfaceKind
             )
 
             hasOtherTransport -> NetworkStatus(
                 connectivityStatus = ConnectivityStatus.CONNECTED_OTHER,
                 isWifiConnected = false,
                 isLocalNetworkAvailable = false,
-                isValidated = hasValidated
+                isValidated = hasValidated,
+                interfaceKind = safeInterfaceKind
             )
 
             else -> NetworkStatus.Disconnected

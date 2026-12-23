@@ -158,6 +158,7 @@ class ShareLishDiagnosticLog(
         sb.appendLine("generated_at_utc=$generatedAt")
         sb.appendLine("app_version=$appVersion")
         sb.appendLine("android_api=$sdkInt")
+        sb.appendLine("debug_enabled=$enabled")
         sb.appendLine("device=$safeDevice")
         sb.appendLine("privacy_notice=Tanpa private key, token sesi, password, isi file, IP, atau port.")
         sb.appendLine("has_saved_crash=${!lastCrashReport.isNullOrBlank()}")
@@ -267,9 +268,11 @@ object ShareLishDiagnostics {
         _hasSavedCrash.value = false
     }
 
+    fun safeApiLevel(): Int = runCatching { android.os.Build.VERSION.SDK_INT }.getOrDefault(0)
+
     fun exportReport(
         appVersion: String = BuildConfig.VERSION_NAME,
-        sdkInt: Int = android.os.Build.VERSION.SDK_INT,
+        sdkInt: Int = safeApiLevel(),
         deviceLabel: String = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}".trim()
     ): String = delegate.exportReport(
         appVersion = appVersion,

@@ -1,6 +1,9 @@
 package com.example.data.repository
 
 import com.example.core.common.AppDispatchers
+import com.example.core.diagnostics.DiagnosticCategory
+import com.example.core.diagnostics.DiagnosticLevel
+import com.example.core.diagnostics.ShareLishDiagnostics
 import com.example.core.network.ConnectivityStatus
 import com.example.core.network.NetworkStatus
 import com.example.core.network.nsd.NetworkUnavailableReason
@@ -64,11 +67,25 @@ class DefaultNsdRegistrationRepository(
         }
         val currentNetwork = networkRepository.getCurrentStatus()
         lastKnownNetwork = currentNetwork
+        val api = ShareLishDiagnostics.safeApiLevel()
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.DISCOVERY,
+            DiagnosticLevel.INFO,
+            "REGISTER_STARTED",
+            "Permintaan mulai registrasi NSD (source=start api=$api iface=${currentNetwork.interfaceKind} ready=${currentNetwork.isReadyForLocalSharing})."
+        )
         if (!currentNetwork.isReadyForLocalSharing) {
+            val unavailableReason = mapUnavailableReason(currentNetwork)
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.DISCOVERY,
+                DiagnosticLevel.WARN,
+                "REGISTER_FAILED",
+                "Registrasi NSD tidak dimulai (reason=NETWORK_UNAVAILABLE detail=${unavailableReason.name} api=$api iface=${currentNetwork.interfaceKind})."
+            )
             tcpServerManager?.stopServer()
             nsdServiceManager.stopRegistration(
                 nextState = NsdRegistrationState.NetworkUnavailable(
-                    reason = mapUnavailableReason(currentNetwork),
+                    reason = unavailableReason,
                     pendingRestart = true
                 )
             )
@@ -100,11 +117,25 @@ class DefaultNsdRegistrationRepository(
         }
         val currentNetwork = networkRepository.getCurrentStatus()
         lastKnownNetwork = currentNetwork
+        val api = ShareLishDiagnostics.safeApiLevel()
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.DISCOVERY,
+            DiagnosticLevel.INFO,
+            "REGISTER_STARTED",
+            "Permintaan ulang registrasi NSD (source=retry api=$api iface=${currentNetwork.interfaceKind} ready=${currentNetwork.isReadyForLocalSharing})."
+        )
         if (!currentNetwork.isReadyForLocalSharing) {
+            val unavailableReason = mapUnavailableReason(currentNetwork)
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.DISCOVERY,
+                DiagnosticLevel.WARN,
+                "REGISTER_FAILED",
+                "Registrasi ulang NSD tidak dimulai (reason=NETWORK_UNAVAILABLE detail=${unavailableReason.name} api=$api iface=${currentNetwork.interfaceKind})."
+            )
             tcpServerManager?.stopServer()
             nsdServiceManager.stopRegistration(
                 nextState = NsdRegistrationState.NetworkUnavailable(
-                    reason = mapUnavailableReason(currentNetwork),
+                    reason = unavailableReason,
                     pendingRestart = true
                 )
             )
@@ -179,6 +210,12 @@ class DefaultNsdRegistrationRepository(
                 displayName = displayName
             )
             serverResult.getOrElse { error ->
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.DISCOVERY,
+                    DiagnosticLevel.ERROR,
+                    "REGISTER_FAILED",
+                    "Registrasi NSD dibatalkan karena server TCP gagal bind (error_code=${NsdServiceManager.ERROR_PORT_ALLOCATION} reason=TCP_SERVER_BIND_FAILED exc=${error.javaClass.simpleName} api=${ShareLishDiagnostics.safeApiLevel()} iface=${lastKnownNetwork.interfaceKind})."
+                )
                 // NEVER advertise NSD if TCP ServerSocket failed to bind!
                 nsdServiceManager.stopRegistration(
                     nextState = NsdRegistrationState.Failed(

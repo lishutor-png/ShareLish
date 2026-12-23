@@ -14,7 +14,8 @@ data class NetworkStatus(
     val connectivityStatus: ConnectivityStatus,
     val isWifiConnected: Boolean,
     val isLocalNetworkAvailable: Boolean,
-    val isValidated: Boolean = false
+    val isValidated: Boolean = false,
+    val interfaceKind: String = "unknown"
 ) {
     val isReadyForLocalSharing: Boolean
         get() = isWifiConnected && isLocalNetworkAvailable
@@ -24,7 +25,8 @@ data class NetworkStatus(
             connectivityStatus = ConnectivityStatus.DISCONNECTED,
             isWifiConnected = false,
             isLocalNetworkAvailable = false,
-            isValidated = false
+            isValidated = false,
+            interfaceKind = "none"
         )
     }
 }

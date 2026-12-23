@@ -66,6 +66,12 @@ class NsdServiceManager(
                 activeHandle = null
                 activeConfig = null
                 platformAdapter.releaseMulticastLock()
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.DISCOVERY,
+                    DiagnosticLevel.ERROR,
+                    "REGISTER_FAILED",
+                    "Registrasi NSD gagal karena port TCP tidak valid (error_code=$ERROR_PORT_ALLOCATION reason=INVALID_PORT api=${ShareLishDiagnostics.safeApiLevel()})."
+                )
                 _state.value = NsdRegistrationState.Failed(
                     errorCode = ERROR_PORT_ALLOCATION,
                     reason = NsdFailureReason.PORT_ALLOCATION_FAILED,
@@ -81,6 +87,12 @@ class NsdServiceManager(
                 activeHandle = null
                 activeConfig = null
                 platformAdapter.releaseMulticastLock()
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.DISCOVERY,
+                    DiagnosticLevel.ERROR,
+                    "REGISTER_FAILED",
+                    "Registrasi NSD gagal mengalokasikan port lokal (error_code=$ERROR_PORT_ALLOCATION reason=PORT_ALLOCATION_FAILED exc=${error.javaClass.simpleName} api=${ShareLishDiagnostics.safeApiLevel()})."
+                )
                 _state.value = NsdRegistrationState.Failed(
                     errorCode = ERROR_PORT_ALLOCATION,
                     reason = NsdFailureReason.PORT_ALLOCATION_FAILED,
@@ -109,6 +121,12 @@ class NsdServiceManager(
             nextGen
         }
 
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.DISCOVERY,
+            DiagnosticLevel.INFO,
+            "REGISTER_STARTED",
+            "Memulai registrasi layanan NSD (service_type=${config.serviceType} attr=${config.txtAttributes.size} api=${ShareLishDiagnostics.safeApiLevel()})."
+        )
         platformAdapter.acquireMulticastLock()
         invokeRegister(generation, config)
     }
@@ -128,7 +146,7 @@ class NsdServiceManager(
             }
 
             override fun onUnregistrationFailed(errorCode: Int) {
-                handleUnregistrationFailed(generation)
+                handleUnregistrationFailed(generation, errorCode)
             }
         }
 
@@ -162,9 +180,16 @@ class NsdServiceManager(
             }
             if (shouldFail) {
                 platformAdapter.releaseMulticastLock()
+                val reason = mapThrowableToReason(throwable)
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.DISCOVERY,
+                    DiagnosticLevel.ERROR,
+                    "REGISTER_FAILED",
+                    "Gagal memulai registrasi layanan NSD (error_code=$ERROR_EXCEPTION reason=$reason exc=${throwable.javaClass.simpleName} api=${ShareLishDiagnostics.safeApiLevel()})."
+                )
                 _state.value = NsdRegistrationState.Failed(
                     errorCode = ERROR_EXCEPTION,
-                    reason = mapThrowableToReason(throwable),
+                    reason = reason,
                     detailMessage = throwable.message ?: "Gagal memulai pendaftaran layanan NSD."
                 )
             }
@@ -173,12 +198,22 @@ class NsdServiceManager(
 
     suspend fun stopRegistration(nextState: NsdRegistrationState = NsdRegistrationState.Inactive) =
         mutex.withLock {
-            synchronized(stateLock) {
+            val wasActive = synchronized(stateLock) {
+                val active = isSessionDesired || activeHandle != null
                 isSessionDesired = false
                 activeGeneration++
+                active
             }
             unregisterInternalLocked()
             _state.value = nextState
+            if (wasActive) {
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.DISCOVERY,
+                    DiagnosticLevel.INFO,
+                    "REGISTER_STOPPED",
+                    "Registrasi layanan NSD dihentikan (source=requested api=${ShareLishDiagnostics.safeApiLevel()})."
+                )
+            }
         }
 
     suspend fun dispose() = mutex.withLock {
@@ -217,8 +252,8 @@ class NsdServiceManager(
         ShareLishDiagnostics.record(
             DiagnosticCategory.DISCOVERY,
             DiagnosticLevel.OK,
-            "SERVICE_REGISTERED",
-            "Layanan penerima lokal terdaftar (renamed=${cleanActual != config.serviceName})."
+            "REGISTER_SUCCEEDED",
+            "Layanan penerima lokal terdaftar (renamed=${cleanActual != config.serviceName} api=${ShareLishDiagnostics.safeApiLevel()})."
         )
         _state.value = NsdRegistrationState.Registered(
             registeredServiceName = cleanActual,
@@ -254,7 +289,7 @@ class NsdServiceManager(
                 DiagnosticCategory.DISCOVERY,
                 DiagnosticLevel.WARN,
                 "REGISTER_RETRY_BUSY",
-                "Registrasi NSD sibuk (ALREADY_ACTIVE); mencoba ulang setelah jeda singkat."
+                "Registrasi NSD sibuk (error_code=$errorCode reason=ALREADY_ACTIVE api=${ShareLishDiagnostics.safeApiLevel()}); mencoba ulang."
             )
             busyRetryScheduler?.invoke(busyRetryDelayMs) {
                 val stillActive = synchronized(stateLock) {
@@ -278,8 +313,8 @@ class NsdServiceManager(
         ShareLishDiagnostics.record(
             DiagnosticCategory.DISCOVERY,
             DiagnosticLevel.ERROR,
-            "REGISTER_FAILED_$errorCode",
-            "Pendaftaran layanan NSD gagal ($reason)."
+            "REGISTER_FAILED",
+            "Pendaftaran layanan NSD gagal (error_code=$errorCode reason=$reason api=${ShareLishDiagnostics.safeApiLevel()})."
         )
         _state.value = NsdRegistrationState.Failed(
             errorCode = errorCode,
@@ -303,7 +338,7 @@ class NsdServiceManager(
         }
     }
 
-    private fun handleUnregistrationFailed(generation: Long) {
+    private fun handleUnregistrationFailed(generation: Long, errorCode: Int) {
         val shouldRelease = synchronized(stateLock) {
             if (generation != activeGeneration) return
             activeHandle = null
@@ -314,6 +349,12 @@ class NsdServiceManager(
             true
         }
         if (shouldRelease) {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.DISCOVERY,
+                DiagnosticLevel.WARN,
+                "REGISTER_STOP_FAILED",
+                "Penghentian registrasi NSD gagal (error_code=$errorCode reason=${mapErrorCodeToReason(errorCode)} api=${ShareLishDiagnostics.safeApiLevel()})."
+            )
             platformAdapter.releaseMulticastLock()
         }
     }

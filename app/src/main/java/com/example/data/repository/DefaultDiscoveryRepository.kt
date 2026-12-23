@@ -1,6 +1,9 @@
 package com.example.data.repository
 
 import com.example.core.common.AppDispatchers
+import com.example.core.diagnostics.DiagnosticCategory
+import com.example.core.diagnostics.DiagnosticLevel
+import com.example.core.diagnostics.ShareLishDiagnostics
 import com.example.core.network.ConnectivityStatus
 import com.example.core.network.NetworkStatus
 import com.example.core.network.nsd.DiscoveredDevice
@@ -58,10 +61,24 @@ class DefaultDiscoveryRepository(
         }
         val currentNetwork = networkRepository.getCurrentStatus()
         lastKnownNetwork = currentNetwork
+        val api = ShareLishDiagnostics.safeApiLevel()
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.DISCOVERY,
+            DiagnosticLevel.INFO,
+            "DISCOVERY_START_REQUESTED",
+            "Permintaan mulai pencarian NSD (source=start api=$api iface=${currentNetwork.interfaceKind} ready=${currentNetwork.isReadyForLocalSharing})."
+        )
         if (!currentNetwork.isReadyForLocalSharing) {
+            val unavailableReason = mapUnavailableReason(currentNetwork)
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.DISCOVERY,
+                DiagnosticLevel.WARN,
+                "DISCOVERY_START_FAILED",
+                "Pencarian NSD tidak dimulai (reason=NETWORK_UNAVAILABLE detail=${unavailableReason.name} api=$api iface=${currentNetwork.interfaceKind})."
+            )
             nsdDiscoveryManager.stopDiscovery(
                 nextState = NsdDiscoveryState.NetworkUnavailable(
-                    reason = mapUnavailableReason(currentNetwork),
+                    reason = unavailableReason,
                     pendingRestart = true
                 ),
                 clearDevices = true
@@ -84,10 +101,24 @@ class DefaultDiscoveryRepository(
         }
         val currentNetwork = networkRepository.getCurrentStatus()
         lastKnownNetwork = currentNetwork
+        val api = ShareLishDiagnostics.safeApiLevel()
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.DISCOVERY,
+            DiagnosticLevel.INFO,
+            "DISCOVERY_START_REQUESTED",
+            "Permintaan mulai ulang pencarian NSD (source=refresh api=$api iface=${currentNetwork.interfaceKind} ready=${currentNetwork.isReadyForLocalSharing})."
+        )
         if (!currentNetwork.isReadyForLocalSharing) {
+            val unavailableReason = mapUnavailableReason(currentNetwork)
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.DISCOVERY,
+                DiagnosticLevel.WARN,
+                "DISCOVERY_START_FAILED",
+                "Pencarian ulang NSD tidak dimulai (reason=NETWORK_UNAVAILABLE detail=${unavailableReason.name} api=$api iface=${currentNetwork.interfaceKind})."
+            )
             nsdDiscoveryManager.stopDiscovery(
                 nextState = NsdDiscoveryState.NetworkUnavailable(
-                    reason = mapUnavailableReason(currentNetwork),
+                    reason = unavailableReason,
                     pendingRestart = true
                 ),
                 clearDevices = true
@@ -144,9 +175,16 @@ class DefaultDiscoveryRepository(
         }
 
         if (!status.isReadyForLocalSharing) {
+            val unavailableReason = mapUnavailableReason(status)
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.DISCOVERY,
+                DiagnosticLevel.WARN,
+                "DISCOVERY_STOPPED",
+                "Pencarian NSD dihentikan karena jaringan tidak siap (reason=network_lost detail=${unavailableReason.name} api=${ShareLishDiagnostics.safeApiLevel()} iface=${status.interfaceKind})."
+            )
             nsdDiscoveryManager.stopDiscovery(
                 nextState = NsdDiscoveryState.NetworkUnavailable(
-                    reason = mapUnavailableReason(status),
+                    reason = unavailableReason,
                     pendingRestart = true
                 ),
                 clearDevices = true

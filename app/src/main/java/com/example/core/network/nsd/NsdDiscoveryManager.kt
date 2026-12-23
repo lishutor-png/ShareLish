@@ -82,12 +82,22 @@ class NsdDiscoveryManager(
         nextState: NsdDiscoveryState = NsdDiscoveryState.Inactive,
         clearDevices: Boolean = true
     ) = mutex.withLock {
-        synchronized(stateLock) {
+        val wasActive = synchronized(stateLock) {
+            val active = isDesiredActive || activeHandle != null
             isDesiredActive = false
             activeGeneration++
+            active
         }
         stopInternalLocked(clearDevices = clearDevices)
         _state.value = nextState
+        if (wasActive) {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.DISCOVERY,
+                DiagnosticLevel.INFO,
+                "DISCOVERY_STOPPED",
+                "Pencarian NSD dihentikan (source=requested api=${ShareLishDiagnostics.safeApiLevel()})."
+            )
+        }
     }
 
     suspend fun dispose() = mutex.withLock {
@@ -118,6 +128,12 @@ class NsdDiscoveryManager(
             nextGen
         }
 
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.DISCOVERY,
+            DiagnosticLevel.INFO,
+            "DISCOVERY_START_REQUESTED",
+            "Memulai pencarian NSD (service_type=${NsdServiceConfiguration.SERVICE_TYPE} api=${ShareLishDiagnostics.safeApiLevel()})."
+        )
         adapter.acquireMulticastLock()
         invokeAdapterStartDiscovery(generation)
     }
@@ -145,6 +161,12 @@ class NsdDiscoveryManager(
             }
 
             override fun onStopDiscoveryFailed(errorCode: Int) {
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.DISCOVERY,
+                    DiagnosticLevel.WARN,
+                    "DISCOVERY_STOP_FAILED",
+                    "Penghentian pencarian NSD gagal (error_code=$errorCode reason=${mapErrorCodeToReason(errorCode)} api=${ShareLishDiagnostics.safeApiLevel()})."
+                )
                 handleDiscoveryStopped(generation)
             }
         }
@@ -180,8 +202,8 @@ class NsdDiscoveryManager(
                 ShareLishDiagnostics.record(
                     DiagnosticCategory.DISCOVERY,
                     DiagnosticLevel.ERROR,
-                    "DISCOVERY_EXCEPTION",
-                    "Gagal memulai pencarian NSD ($reason)."
+                    "DISCOVERY_START_FAILED",
+                    "Gagal memulai pencarian NSD (error_code=$ERROR_EXCEPTION reason=$reason exc=${throwable.javaClass.simpleName} api=${ShareLishDiagnostics.safeApiLevel()})."
                 )
                 _state.value = NsdDiscoveryState.Failed(
                     errorCode = ERROR_EXCEPTION,
@@ -225,7 +247,7 @@ class NsdDiscoveryManager(
             DiagnosticCategory.DISCOVERY,
             DiagnosticLevel.INFO,
             "DISCOVERY_STARTED",
-            "Pemindaian layanan lokal (${NsdServiceConfiguration.SERVICE_TYPE}) dimulai."
+            "Pemindaian layanan lokal (${NsdServiceConfiguration.SERVICE_TYPE}) dimulai (api=${ShareLishDiagnostics.safeApiLevel()})."
         )
     }
 
@@ -244,7 +266,7 @@ class NsdDiscoveryManager(
             DiagnosticCategory.DISCOVERY,
             DiagnosticLevel.INFO,
             "SERVICE_FOUND",
-            "Layanan ShareLish terdeteksi, menunggu resolusi."
+            "Layanan ShareLish terdeteksi, menunggu resolusi (queued=${nextToResolve == null} api=${ShareLishDiagnostics.safeApiLevel()})."
         )
 
         if (nextToResolve != null) {
@@ -256,6 +278,8 @@ class NsdDiscoveryManager(
         val name = service.serviceName.trim()
         if (name.isEmpty()) return
 
+        var wasResolvingSnapshot = false
+        var removedPeerSnapshot = false
         val nextToResolve = synchronized(stateLock) {
             if (!isGenerationActiveLocked(generation)) return
 
@@ -266,6 +290,7 @@ class NsdDiscoveryManager(
             activeResolveAttemptIds.remove(name)
 
             val wasResolving = currentResolvingServiceName == name
+            wasResolvingSnapshot = wasResolving
             if (wasResolving) {
                 cancelActiveResolveTimeoutLocked()
                 currentResolvingServiceName = null
@@ -276,12 +301,14 @@ class NsdDiscoveryManager(
                 val current = devicesById[mappedDeviceId]
                 if (current != null && current.serviceName == name) {
                     devicesById.remove(mappedDeviceId)
+                    removedPeerSnapshot = true
                     publishDevicesLocked()
                 }
             } else {
                 val matchingKey = devicesById.entries.firstOrNull { it.value.serviceName == name }?.key
                 if (matchingKey != null) {
                     devicesById.remove(matchingKey)
+                    removedPeerSnapshot = true
                     publishDevicesLocked()
                 }
             }
@@ -294,6 +321,12 @@ class NsdDiscoveryManager(
             }
         }
 
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.DISCOVERY,
+            DiagnosticLevel.INFO,
+            "SERVICE_LOST",
+            "Layanan ShareLish hilang (was_resolving=$wasResolvingSnapshot removed_peer=$removedPeerSnapshot api=${ShareLishDiagnostics.safeApiLevel()})."
+        )
         adapter.cancelResolution(name)
         if (nextToResolve != null) {
             invokeAdapterResolve(generation, nextToResolve.first, nextToResolve.second)
@@ -316,6 +349,12 @@ class NsdDiscoveryManager(
             true
         }
         if (shouldRelease) {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.DISCOVERY,
+                DiagnosticLevel.INFO,
+                "DISCOVERY_STOPPED",
+                "Pencarian NSD berhenti (source=callback api=${ShareLishDiagnostics.safeApiLevel()})."
+            )
             adapter.releaseMulticastLock()
         }
     }
@@ -336,7 +375,7 @@ class NsdDiscoveryManager(
                 DiagnosticCategory.DISCOVERY,
                 DiagnosticLevel.WARN,
                 "DISCOVERY_RETRY_BUSY",
-                "Pemindaian NSD sibuk (ALREADY_ACTIVE); mencoba ulang setelah jeda singkat."
+                "Pemindaian NSD sibuk (error_code=$errorCode reason=ALREADY_ACTIVE api=${ShareLishDiagnostics.safeApiLevel()}); mencoba ulang."
             )
             busyRetryScheduler(startBusyRetryDelayMs) {
                 val stillActive = synchronized(stateLock) {
@@ -366,8 +405,8 @@ class NsdDiscoveryManager(
         ShareLishDiagnostics.record(
             DiagnosticCategory.DISCOVERY,
             DiagnosticLevel.ERROR,
-            "DISCOVERY_FAILED_$errorCode",
-            "Pemindaian NSD gagal ($reason)."
+            "DISCOVERY_START_FAILED",
+            "Pemindaian NSD gagal (error_code=$errorCode reason=$reason api=${ShareLishDiagnostics.safeApiLevel()})."
         )
         _state.value = NsdDiscoveryState.Failed(
             errorCode = errorCode,
@@ -431,6 +470,12 @@ class NsdDiscoveryManager(
             }
         }
 
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.DISCOVERY,
+            DiagnosticLevel.INFO,
+            "RESOLVE_STARTED",
+            "Memulai resolusi layanan NSD (api=${ShareLishDiagnostics.safeApiLevel()})."
+        )
         val result = adapter.resolveService(service, resolveCallback)
         if (result.isFailure) {
             handleResolveFailed(
@@ -463,7 +508,7 @@ class NsdDiscoveryManager(
             DiagnosticCategory.DISCOVERY,
             DiagnosticLevel.WARN,
             "RESOLVE_TIMEOUT",
-            "Resolusi layanan NSD melewati batas waktu; melanjutkan antrean peer lain."
+            "Resolusi layanan NSD melewati batas waktu (timeout_ms=$resolveTimeoutMs api=${ShareLishDiagnostics.safeApiLevel()}); melanjutkan antrean."
         )
         if (nextToResolve != null) {
             invokeAdapterResolve(generation, nextToResolve.first, nextToResolve.second)
@@ -509,8 +554,8 @@ class NsdDiscoveryManager(
                     ShareLishDiagnostics.record(
                         DiagnosticCategory.DISCOVERY,
                         DiagnosticLevel.OK,
-                        "PEER_RESOLVED",
-                        "Resolusi alamat dan port layanan berhasil (${devicesById.size} perangkat aktif)."
+                        "RESOLVE_SUCCEEDED",
+                        "Resolusi layanan NSD berhasil (active_peers=${devicesById.size} api=${ShareLishDiagnostics.safeApiLevel()})."
                     )
                 }
 
@@ -519,8 +564,8 @@ class NsdDiscoveryManager(
                         ShareLishDiagnostics.record(
                             DiagnosticCategory.DISCOVERY,
                             DiagnosticLevel.WARN,
-                            "PEER_INVALID_${validation.reason.name}",
-                            "Layanan diabaikan saat validasi (${validation.reason.name})."
+                            "RESOLVE_FAILED",
+                            "Layanan diabaikan saat validasi resolusi (reason=${validation.reason.name} api=${ShareLishDiagnostics.safeApiLevel()})."
                         )
                     }
                 }
@@ -564,7 +609,7 @@ class NsdDiscoveryManager(
                 DiagnosticCategory.DISCOVERY,
                 DiagnosticLevel.WARN,
                 "RESOLVE_RETRY_BUSY",
-                "Resolusi layanan NSD sibuk (ALREADY_ACTIVE); menjadwalkan ulang satu kali."
+                "Resolusi layanan NSD sibuk (error_code=$errorCode reason=ALREADY_ACTIVE api=${ShareLishDiagnostics.safeApiLevel()}); menjadwalkan ulang."
             )
             busyRetryScheduler(busyRetryDelayMs) {
                 val retryNext = synchronized(stateLock) {
@@ -579,8 +624,8 @@ class NsdDiscoveryManager(
             ShareLishDiagnostics.record(
                 DiagnosticCategory.DISCOVERY,
                 DiagnosticLevel.WARN,
-                "RESOLVE_FAILED_$errorCode",
-                "Resolusi layanan NSD gagal (kode=$errorCode)."
+                "RESOLVE_FAILED",
+                "Resolusi layanan NSD gagal (error_code=$errorCode reason=${mapErrorCodeToReason(errorCode)} api=${ShareLishDiagnostics.safeApiLevel()})."
             )
         }
 
