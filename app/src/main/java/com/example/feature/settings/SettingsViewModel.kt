@@ -6,12 +6,14 @@ import androidx.lifecycle.viewModelScope
 import com.example.core.common.AppError
 import com.example.core.common.AppResult
 import com.example.domain.model.DeviceIdentity
+import com.example.domain.model.FilePickerMode
 import com.example.domain.model.StorageFolderOption
 import com.example.domain.model.ThemeMode
 import com.example.domain.usecase.DeviceNameValidator
 import com.example.domain.usecase.GetDeviceSettingsUseCase
 import com.example.domain.usecase.ResetDeviceNameUseCase
 import com.example.domain.usecase.UpdateDeviceNameUseCase
+import com.example.domain.usecase.UpdateFilePickerModeUseCase
 import com.example.domain.usecase.UpdateStorageFolderUseCase
 import com.example.domain.usecase.UpdateThemeModeUseCase
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,6 +34,7 @@ data class SettingsUiState(
     val deviceIdentity: DeviceIdentity = DeviceIdentity("", "", false),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val storageFolder: StorageFolderOption = StorageFolderOption.DOWNLOADS,
+    val filePickerMode: FilePickerMode = FilePickerMode.SYSTEM_DOCUMENT_PICKER,
     val isNameDialogOpen: Boolean = false,
     val draftDeviceName: String = "",
     val nameValidationError: AppError? = null,
@@ -53,7 +56,8 @@ class SettingsViewModel(
     private val resetDeviceNameUseCase: ResetDeviceNameUseCase,
     private val updateThemeModeUseCase: UpdateThemeModeUseCase,
     private val updateStorageFolderUseCase: UpdateStorageFolderUseCase,
-    private val deviceNameValidator: DeviceNameValidator = DeviceNameValidator()
+    private val deviceNameValidator: DeviceNameValidator = DeviceNameValidator(),
+    private val updateFilePickerModeUseCase: UpdateFilePickerModeUseCase? = null
 ) : ViewModel() {
 
     private val draftState = MutableStateFlow(SettingsDraftState())
@@ -66,6 +70,7 @@ class SettingsViewModel(
             deviceIdentity = settings.deviceIdentity,
             themeMode = settings.themeMode,
             storageFolder = settings.storageFolder,
+            filePickerMode = settings.filePickerMode,
             isNameDialogOpen = draft.isNameDialogOpen,
             draftDeviceName = draft.draftDeviceName,
             nameValidationError = draft.nameValidationError,
@@ -195,6 +200,16 @@ class SettingsViewModel(
         }
     }
 
+    fun selectFilePickerMode(mode: FilePickerMode) {
+        val useCase = updateFilePickerModeUseCase ?: return
+        viewModelScope.launch {
+            val result = useCase(mode)
+            if (result is AppResult.Error) {
+                draftState.update { it.copy(feedback = SettingsFeedback.SaveFailed) }
+            }
+        }
+    }
+
     fun consumeFeedback() {
         draftState.update { it.copy(feedback = null) }
     }
@@ -206,7 +221,8 @@ class SettingsViewModel(
             resetDeviceNameUseCase: ResetDeviceNameUseCase,
             updateThemeModeUseCase: UpdateThemeModeUseCase,
             updateStorageFolderUseCase: UpdateStorageFolderUseCase,
-            deviceNameValidator: DeviceNameValidator
+            deviceNameValidator: DeviceNameValidator,
+            updateFilePickerModeUseCase: UpdateFilePickerModeUseCase? = null
         ): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -216,7 +232,8 @@ class SettingsViewModel(
                     resetDeviceNameUseCase = resetDeviceNameUseCase,
                     updateThemeModeUseCase = updateThemeModeUseCase,
                     updateStorageFolderUseCase = updateStorageFolderUseCase,
-                    deviceNameValidator = deviceNameValidator
+                    deviceNameValidator = deviceNameValidator,
+                    updateFilePickerModeUseCase = updateFilePickerModeUseCase
                 ) as T
             }
         }

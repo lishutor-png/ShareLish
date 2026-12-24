@@ -540,5 +540,15 @@
     <string name="transfer_folder_clear">Batal</string>
     <string name="cd_queue_icon">Ikon antrean transfer</string>
     <string name="cd_clear_completed_queue">Hapus pekerjaan selesai dari antrean</string>
+
+    <!-- Storage Confirmation & File Picker Preference -->
+    <string name="transfer_completed_saved_location">Tersimpan di: %1$s</string>
+    <string name="transfer_picker_chooser_title">Pilih file menggunakan</string>
+    <string name="settings_file_picker_section">Pemilih File</string>
+    <string name="settings_file_picker_desc">Pilih cara membuka file saat mengirim. Android tetap mengatur opsi Sekali atau Selalu sesuai aplikasi yang terpasang.</string>
+    <string name="settings_file_picker_saf_title">Pemilih Sistem Android (SAF)</string>
+    <string name="settings_file_picker_saf_desc">Langsung membuka pemilih dokumen bawaan Android untuk semua format file.</string>
+    <string name="settings_file_picker_chooser_title">Pilih Aplikasi File Explorer</string>
+    <string name="settings_file_picker_chooser_desc">Menampilkan pilihan aplikasi pengelola file yang tersedia di perangkat (jika didukung).</string>
 </resources>
 

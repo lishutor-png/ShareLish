@@ -83,6 +83,7 @@ import com.example.domain.usecase.StartReceivingAdvertisementUseCase
 import com.example.domain.usecase.StopDiscoveryUseCase
 import com.example.domain.usecase.StopReceivingAdvertisementUseCase
 import com.example.domain.usecase.UpdateDeviceNameUseCase
+import com.example.domain.usecase.UpdateFilePickerModeUseCase
 import com.example.domain.usecase.UpdateStorageFolderUseCase
 import com.example.domain.usecase.UpdateThemeModeUseCase
 import kotlinx.coroutines.CoroutineScope
@@ -131,6 +132,7 @@ interface AppContainer {
     val resetDeviceNameUseCase: ResetDeviceNameUseCase
     val updateThemeModeUseCase: UpdateThemeModeUseCase
     val updateStorageFolderUseCase: UpdateStorageFolderUseCase
+    val updateFilePickerModeUseCase: UpdateFilePickerModeUseCase
     val observeNetworkStatusUseCase: ObserveNetworkStatusUseCase
     val observeNsdRegistrationStateUseCase: ObserveNsdRegistrationStateUseCase
     val startReceivingAdvertisementUseCase: StartReceivingAdvertisementUseCase
@@ -361,6 +363,9 @@ class DefaultAppContainer(context: Context) : AppContainer {
     }
     override val updateStorageFolderUseCase: UpdateStorageFolderUseCase by lazy {
         UpdateStorageFolderUseCase(settingsRepository)
+    }
+    override val updateFilePickerModeUseCase: UpdateFilePickerModeUseCase by lazy {
+        UpdateFilePickerModeUseCase(settingsRepository)
     }
     override val observeNetworkStatusUseCase: ObserveNetworkStatusUseCase by lazy {
         ObserveNetworkStatusUseCase(networkRepository)

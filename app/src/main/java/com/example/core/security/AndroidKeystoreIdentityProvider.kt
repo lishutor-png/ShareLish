@@ -42,12 +42,15 @@ class AndroidKeystoreIdentityProvider(
         }.getOrNull()
 
         if (existingCert != null && keyStore.containsAlias(keyAlias)) {
+            val privateKeyUsable = runCatching {
+                keyStore.getKey(keyAlias, null) is java.security.PrivateKey
+            }.getOrDefault(false)
             val validation = CertificateValidator.validate(
                 certificate = existingCert,
                 nowMillis = clock(),
                 requireShareLishPrefix = true
             )
-            if (validation is CertificateValidationResult.Valid) {
+            if (privateKeyUsable && validation is CertificateValidationResult.Valid) {
                 return DeviceCertificateIdentity(
                     alias = keyAlias,
                     keyStore = keyStore,
@@ -56,12 +59,16 @@ class AndroidKeystoreIdentityProvider(
                     fingerprintSha256 = validation.fingerprintSha256
                 )
             }
-            // Stored cert is expired or invalid -> delete and regenerate fresh identity
+            // Stored cert/key is missing, unusable, expired, or invalid -> delete and regenerate fresh identity
             ShareLishDiagnostics.record(
                 DiagnosticCategory.TLS,
                 DiagnosticLevel.WARN,
-                "KEYSTORE_CERT_REGEN",
-                "Sertifikat perangkat lokal tidak valid atau kedaluwarsa, membuat identitas baru."
+                if (!privateKeyUsable) "KEYSTORE_KEY_MISSING_REGEN" else "KEYSTORE_CERT_REGEN",
+                if (!privateKeyUsable) {
+                    "Private key AndroidKeyStore tidak dapat diakses, membuat identitas baru."
+                } else {
+                    "Sertifikat perangkat lokal tidak valid atau kedaluwarsa, membuat identitas baru."
+                }
             )
             runCatching { keyStore.deleteEntry(keyAlias) }
         }

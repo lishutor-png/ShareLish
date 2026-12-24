@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.BrightnessAuto
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.RestartAlt
@@ -68,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import com.example.BuildConfig
 import com.example.R
 import com.example.core.common.AppError
+import com.example.domain.model.FilePickerMode
 import com.example.domain.model.StorageFolderOption
 import com.example.domain.model.ThemeMode
 import com.example.domain.usecase.DeviceNameValidator
@@ -86,6 +88,7 @@ fun SettingsScreen(
     onSelectStorageFolder: (StorageFolderOption) -> Unit,
     onFeedbackShown: () -> Unit,
     onOpenTrustedDevices: () -> Unit = {},
+    onSelectFilePickerMode: (FilePickerMode) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -332,6 +335,32 @@ fun SettingsScreen(
                                 onClick = { onSelectStorageFolder(option) }
                             )
                         }
+                    }
+                }
+
+                // File Picker Behavior Section
+                item {
+                    SettingsSectionCard(title = stringResource(R.string.settings_file_picker_section)) {
+                        Text(
+                            text = stringResource(R.string.settings_file_picker_desc),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = semantic.mutedText
+                        )
+                        FilePickerOptionRow(
+                            mode = FilePickerMode.SYSTEM_DOCUMENT_PICKER,
+                            title = stringResource(R.string.settings_file_picker_saf_title),
+                            subtitle = stringResource(R.string.settings_file_picker_saf_desc),
+                            selected = uiState.filePickerMode == FilePickerMode.SYSTEM_DOCUMENT_PICKER,
+                            onClick = { onSelectFilePickerMode(FilePickerMode.SYSTEM_DOCUMENT_PICKER) }
+                        )
+                        HorizontalDivider(color = semantic.cardBorder)
+                        FilePickerOptionRow(
+                            mode = FilePickerMode.APP_CHOOSER,
+                            title = stringResource(R.string.settings_file_picker_chooser_title),
+                            subtitle = stringResource(R.string.settings_file_picker_chooser_desc),
+                            selected = uiState.filePickerMode == FilePickerMode.APP_CHOOSER,
+                            onClick = { onSelectFilePickerMode(FilePickerMode.APP_CHOOSER) }
+                        )
                     }
                 }
 
@@ -691,6 +720,50 @@ private fun StorageOptionRow(
             )
             Text(
                 text = option.relativeDisplayPath,
+                style = MaterialTheme.typography.bodySmall,
+                color = ShareLishTheme.semanticColors.mutedText
+            )
+        }
+        RadioButton(selected = selected, onClick = onClick)
+    }
+}
+
+@Composable
+private fun FilePickerOptionRow(
+    mode: FilePickerMode,
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .clickable(onClick = onClick)
+            .padding(vertical = 8.dp)
+            .testTag("settings_picker_${mode.storageKey}"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = if (mode == FilePickerMode.APP_CHOOSER) {
+                Icons.Rounded.FolderOpen
+            } else {
+                Icons.Rounded.Folder
+            },
+            contentDescription = null,
+            tint = if (selected) MaterialTheme.colorScheme.primary else ShareLishTheme.semanticColors.mutedText,
+            modifier = Modifier.size(22.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
                 style = MaterialTheme.typography.bodySmall,
                 color = ShareLishTheme.semanticColors.mutedText
             )

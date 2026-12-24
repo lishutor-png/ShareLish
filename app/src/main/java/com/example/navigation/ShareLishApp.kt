@@ -205,7 +205,8 @@ fun ShareLishApp(
                                 resetDeviceNameUseCase = appContainer.resetDeviceNameUseCase,
                                 updateThemeModeUseCase = appContainer.updateThemeModeUseCase,
                                 updateStorageFolderUseCase = appContainer.updateStorageFolderUseCase,
-                                deviceNameValidator = appContainer.deviceNameValidator
+                                deviceNameValidator = appContainer.deviceNameValidator,
+                                updateFilePickerModeUseCase = appContainer.updateFilePickerModeUseCase
                             )
                         )
                         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -218,6 +219,7 @@ fun ShareLishApp(
                             onResetDeviceName = viewModel::resetDeviceName,
                             onSelectThemeMode = viewModel::selectThemeMode,
                             onSelectStorageFolder = viewModel::selectStorageFolder,
+                            onSelectFilePickerMode = viewModel::selectFilePickerMode,
                             onFeedbackShown = viewModel::consumeFeedback,
                             onOpenTrustedDevices = { navController.navigate(ShareLishRoutes.TRUSTED_DEVICES) }
                         )
@@ -376,6 +378,8 @@ fun ShareLishApp(
                             )
                         )
                         val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+                        val settingsState by appContainer.getDeviceSettingsUseCase()
+                            .collectAsStateWithLifecycle(initialValue = null)
                         val scope = rememberCoroutineScope()
                         var folderSummary by remember { mutableStateOf<FolderScanSummary?>(null) }
                         var isScanningFolder by remember { mutableStateOf(false) }
@@ -385,6 +389,10 @@ fun ShareLishApp(
 
                         TransferScreen(
                             uiState = uiState,
+                            filePickerMode = settingsState?.filePickerMode
+                                ?: com.example.domain.model.FilePickerMode.SYSTEM_DOCUMENT_PICKER,
+                            storageLocationLabel = settingsState?.storageFolder?.relativeDisplayPath
+                                ?: com.example.domain.model.StorageFolderOption.DOWNLOADS.relativeDisplayPath,
                             onBack = { navController.popBackStack() },
                             onApproveIncomingConnection = viewModel::approveIncomingConnection,
                             onRejectIncomingConnection = viewModel::rejectIncomingConnection,

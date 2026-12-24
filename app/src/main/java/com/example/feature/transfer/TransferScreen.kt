@@ -65,6 +65,7 @@ import com.example.core.network.tcp.ConnectionFailureReason
 import com.example.core.network.tcp.ConnectionState
 import com.example.core.network.tcp.SessionRole
 import com.example.core.transfer.DuplicateFilePolicy
+import com.example.core.transfer.FilePickerIntents
 import com.example.core.transfer.IncomingTransferOffer
 import com.example.core.transfer.SelectedLocalFile
 import com.example.core.transfer.TransferFileProgress
@@ -72,6 +73,8 @@ import com.example.core.transfer.TransferFileStatus
 import com.example.core.transfer.TransferProgress
 import com.example.core.transfer.FolderScanSummary
 import com.example.core.transfer.TransferSessionState
+import com.example.domain.model.FilePickerMode
+import com.example.domain.model.StorageFolderOption
 import com.example.domain.model.TransferDirection
 import com.example.ui.components.FolderSelectionCard
 import com.example.ui.theme.ShareLishTheme
@@ -104,11 +107,14 @@ fun TransferScreen(
     onEnqueueFolder: () -> Unit = {},
     onClearFolder: () -> Unit = {},
     onOpenQueue: () -> Unit = {},
+    filePickerMode: FilePickerMode = FilePickerMode.SYSTEM_DOCUMENT_PICKER,
+    storageLocationLabel: String = StorageFolderOption.DOWNLOADS.relativeDisplayPath,
     modifier: Modifier = Modifier
 ) {
     val semantic = ShareLishTheme.semanticColors
     val connectionState = uiState.connectionState
     val transferState = uiState.transferState
+    val chooserTitle = stringResource(R.string.transfer_picker_chooser_title)
 
     // Zero-permission Android Storage Access Framework picker accepting ALL file formats (*/*).
     val safMultiPicker = rememberLauncherForActivityResult(
@@ -116,6 +122,34 @@ fun TransferScreen(
     ) { uris ->
         if (uris.isNotEmpty()) {
             onUrisPicked(uris)
+        }
+    }
+
+    // Optional Android app chooser allowing users to select an installed file explorer app.
+    val fileChooserLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { activityResult ->
+        if (activityResult.resultCode == android.app.Activity.RESULT_OK) {
+            val uris = FilePickerIntents.extractUrisFromResult(activityResult.data)
+            if (uris.isNotEmpty()) {
+                onUrisPicked(uris)
+            }
+        }
+    }
+
+    val launchFilePicker: () -> Unit = {
+        if (filePickerMode == FilePickerMode.APP_CHOOSER) {
+            try {
+                fileChooserLauncher.launch(
+                    FilePickerIntents.buildFileExplorerChooserIntent(chooserTitle)
+                )
+            } catch (_: android.content.ActivityNotFoundException) {
+                safMultiPicker.launch(arrayOf("*/*"))
+            } catch (_: SecurityException) {
+                safMultiPicker.launch(arrayOf("*/*"))
+            }
+        } else {
+            safMultiPicker.launch(arrayOf("*/*"))
         }
     }
 
@@ -273,11 +307,12 @@ fun TransferScreen(
                     showTerminalTransfer && transferState is TransferSessionState.Completed -> {
                         CompletedTransferCard(
                             state = transferState,
+                            storageLocationLabel = storageLocationLabel,
                             canSendAgain = connectionState is ConnectionState.Connected &&
                                 connectionState.session.role == SessionRole.SENDER,
                             onSendAgain = {
                                 onResetTransferState()
-                                safMultiPicker.launch(arrayOf("*/*"))
+                                launchFilePicker()
                             }
                         )
                     }
@@ -330,7 +365,7 @@ fun TransferScreen(
                             SenderFileSelectionCard(
                                 peerName = session.peerDisplayName,
                                 selectedFiles = uiState.selectedFiles,
-                                onPickFiles = { safMultiPicker.launch(arrayOf("*/*")) },
+                                onPickFiles = launchFilePicker,
                                 onRemoveFile = onRemoveSelectedFile,
                                 onClearFiles = onClearSelectedFiles,
                                 onSendFiles = {
@@ -891,6 +926,7 @@ private fun ActiveTransferProgressCard(
 @Composable
 private fun CompletedTransferCard(
     state: TransferSessionState.Completed,
+    storageLocationLabel: String,
     canSendAgain: Boolean,
     onSendAgain: () -> Unit
 ) {
@@ -937,6 +973,19 @@ private fun CompletedTransferCard(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
+            if (state.direction == TransferDirection.RECEIVED) {
+                Text(
+                    text = stringResource(
+                        R.string.transfer_completed_saved_location,
+                        storageLocationLabel
+                    ),
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.Medium,
+                    color = semantic.connected,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.testTag("transfer_saved_location_label")
+                )
+            }
 
             HorizontalDivider(color = semantic.cardBorder)
 

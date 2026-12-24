@@ -232,6 +232,12 @@ class TcpClientManager(
                 serverNonceFromAck = ackFields[2]
                 val claimedServerFp = ackFields[3]
                 if (!CertificateValidator.fingerprintsEqual(tlsInfo.peerFingerprintSha256, claimedServerFp)) {
+                    ShareLishDiagnostics.record(
+                        DiagnosticCategory.TLS,
+                        DiagnosticLevel.ERROR,
+                        "CLI_CERT_FP_MISMATCH",
+                        "Fingerprint sertifikat server pada HELLO_ACK tidak cocok dengan sesi TLS."
+                    )
                     sessionManager.finishSessionIfCurrent(
                         generation,
                         ConnectionState.Failed(
@@ -260,7 +266,14 @@ class TcpClientManager(
             val trustSnapshotVersion = activeTls?.trustedPeerStore?.getTrustSnapshotVersion(peerDeviceId)
             val existingTrustRecord = activeTls?.trustedPeerStore?.getRecord(peerDeviceId)
             val trustStatus = if (activeTls != null && tlsInfo != null) {
-                activeTls.trustedPeerStore.checkTrust(peerDeviceId, tlsInfo.peerFingerprintSha256)
+                activeTls.trustedPeerStore.checkTrust(peerDeviceId, tlsInfo.peerFingerprintSha256).also { status ->
+                    ShareLishDiagnostics.record(
+                        DiagnosticCategory.TRUST,
+                        if (status == PeerTrustStatus.FINGERPRINT_CHANGED) DiagnosticLevel.WARN else DiagnosticLevel.INFO,
+                        "CLI_PIN_STATUS_${status.name}",
+                        "Status certificate pinning klien: ${status.name}."
+                    )
+                }
             } else {
                 null
             }
@@ -478,6 +491,12 @@ class TcpClientManager(
                 authResult.sessionId != sessionId ||
                 authResult.deviceId != peerDeviceId
             ) {
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.AUTH,
+                    DiagnosticLevel.ERROR,
+                    "CLI_AUTH_FAIL",
+                    "Autentikasi sesi klien ditolak (type=${authResult.type.name})."
+                )
                 sessionManager.finishSessionIfCurrent(
                     generation,
                     ConnectionState.Failed(

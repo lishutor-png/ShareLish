@@ -381,6 +381,12 @@ class TcpServerManager(
 
         // Reject replayed session IDs or nonce pairs
         if (!replayGuard.registerAndVerifyFresh(sessionId, clientNonce, serverNonce)) {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.AUTH,
+                DiagnosticLevel.WARN,
+                "SRV_AUTH_FAIL_REPLAY",
+                "Permintaan sesi ditolak karena replay/duplikat nonce."
+            )
             sendError(output, "SESSION_REPLAY", "Permintaan sesi terdeteksi sebagai duplikat/replay.")
             return
         }
@@ -405,7 +411,14 @@ class TcpServerManager(
         val trustSnapshotVersion = activeTls?.trustedPeerStore?.getTrustSnapshotVersion(senderDeviceId)
         val existingTrustRecord = activeTls?.trustedPeerStore?.getRecord(senderDeviceId)
         val trustStatus = if (activeTls != null && tlsInfo != null) {
-            activeTls.trustedPeerStore.checkTrust(senderDeviceId, tlsInfo.peerFingerprintSha256)
+            activeTls.trustedPeerStore.checkTrust(senderDeviceId, tlsInfo.peerFingerprintSha256).also { status ->
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.TRUST,
+                    if (status == PeerTrustStatus.FINGERPRINT_CHANGED) DiagnosticLevel.WARN else DiagnosticLevel.INFO,
+                    "SRV_PIN_STATUS_${status.name}",
+                    "Status certificate pinning server: ${status.name}."
+                )
+            }
         } else {
             null
         }
@@ -619,6 +632,12 @@ class TcpServerManager(
             authFrame.requestId != requestId ||
             authFrame.deviceId != senderDeviceId
         ) {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.AUTH,
+                DiagnosticLevel.ERROR,
+                "SRV_AUTH_FAIL_FRAME",
+                "Autentikasi sesi server gagal: frame AUTH_CONFIRM tidak sesuai."
+            )
             sendAuthFail(output, sessionId, requestId, "Autentikasi sesi tidak valid.")
             sessionManager.finishSessionIfCurrent(
                 generation,
@@ -660,6 +679,12 @@ class TcpServerManager(
         }
 
         if (!verified) {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.AUTH,
+                DiagnosticLevel.ERROR,
+                "SRV_AUTH_FAIL_PROOF",
+                "Autentikasi sesi server gagal: bukti HMAC-SHA256 tidak cocok."
+            )
             sendAuthFail(output, sessionId, requestId, "Token autentikasi sesi tidak cocok.")
             sessionManager.finishSessionIfCurrent(
                 generation,

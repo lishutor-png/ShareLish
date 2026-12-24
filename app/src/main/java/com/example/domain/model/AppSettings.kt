@@ -9,5 +9,6 @@ data class DeviceIdentity(
 data class AppSettings(
     val deviceIdentity: DeviceIdentity,
     val themeMode: ThemeMode,
-    val storageFolder: StorageFolderOption
+    val storageFolder: StorageFolderOption,
+    val filePickerMode: FilePickerMode = FilePickerMode.SYSTEM_DOCUMENT_PICKER
 )

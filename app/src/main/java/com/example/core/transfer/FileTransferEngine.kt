@@ -1,6 +1,7 @@
 package com.example.core.transfer
 
 import com.example.core.diagnostics.DiagnosticCategory
+import com.example.core.diagnostics.DiagnosticLevel
 import com.example.core.diagnostics.ShareLishDiagnostics
 import com.example.core.network.tcp.FrameReadBuffer
 import com.example.core.network.tcp.FrameWriteBuffer
@@ -15,6 +16,7 @@ import com.example.core.storage.FileNameSanitizer
 import com.example.core.storage.FileStreamReader
 import com.example.core.storage.FileStreamWriter
 import com.example.core.storage.InsufficientStorageException
+import com.example.core.storage.MediaStorePublishException
 import com.example.domain.model.TransferDirection
 import java.io.IOException
 import java.io.InputStream
@@ -1082,6 +1084,26 @@ class FileTransferEngine(
                     )
                 )
                 completedCount++
+            } catch (e: MediaStorePublishException) {
+                stagedHandle.abort()
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.TRANSFER,
+                    DiagnosticLevel.ERROR,
+                    "STORAGE_PUBLISH_FAILED",
+                    "type=${e.javaClass.simpleName} target=${storageWriter.storageLabel()}"
+                )
+                val msg = e.message ?: "Gagal menyimpan file terverifikasi ke ${storageWriter.storageLabel()}."
+                sendFileErrorBestEffort(
+                    output, localDeviceId, sessionId, manifest.transferId, entry.fileId,
+                    TransferErrorCode.IO_ERROR, msg
+                )
+                return TransferSessionState.Failed(
+                    peerName = peerName,
+                    errorCode = TransferErrorCode.IO_ERROR,
+                    message = msg,
+                    completedFileCount = completedCount,
+                    totalFileCount = manifest.fileCount
+                ).also(onStateChanged)
             } catch (e: IOException) {
                 stagedHandle.abort()
                 val isStorageError = e is InsufficientStorageException ||

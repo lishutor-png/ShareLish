@@ -3,6 +3,7 @@ package com.example.domain.usecase
 import com.example.core.common.AppResult
 import com.example.core.network.NetworkStatus
 import com.example.domain.model.AppSettings
+import com.example.domain.model.FilePickerMode
 import com.example.domain.model.StorageFolderOption
 import com.example.domain.model.ThemeMode
 import com.example.domain.model.TransferSummary
@@ -52,6 +53,13 @@ class UpdateStorageFolderUseCase(
 ) {
     suspend operator fun invoke(folderOption: StorageFolderOption): AppResult<Unit> =
         settingsRepository.updateStorageFolder(folderOption)
+}
+
+class UpdateFilePickerModeUseCase(
+    private val settingsRepository: SettingsRepository
+) {
+    suspend operator fun invoke(mode: FilePickerMode): AppResult<Unit> =
+        settingsRepository.updateFilePickerMode(mode)
 }
 
 class ObserveNetworkStatusUseCase(

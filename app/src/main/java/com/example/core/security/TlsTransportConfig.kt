@@ -11,6 +11,7 @@ import java.net.SocketTimeoutException
 import java.security.KeyStore
 import java.security.cert.CertificateException
 import java.security.cert.X509Certificate
+import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.KeyManagerFactory
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
@@ -68,6 +69,8 @@ class PinningPeerTrustManager(
     private val clock: () -> Long = { System.currentTimeMillis() }
 ) : X509ExtendedTrustManager() {
 
+    private val validationBySocket = ConcurrentHashMap<Socket, CertificateValidationResult>()
+
     @Volatile
     var capturedPeerCertificate: X509Certificate? = null
         private set
@@ -76,12 +79,19 @@ class PinningPeerTrustManager(
     var capturedValidationResult: CertificateValidationResult? = null
         private set
 
+    fun consumeValidationResult(socket: Socket?): CertificateValidationResult? {
+        if (socket != null) {
+            return validationBySocket.remove(socket) ?: capturedValidationResult
+        }
+        return capturedValidationResult
+    }
+
     override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-        verifyPeerChain(chain)
+        verifyPeerChain(chain, socket = null)
     }
 
     override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-        verifyPeerChain(chain)
+        verifyPeerChain(chain, socket = null)
     }
 
     override fun checkClientTrusted(
@@ -89,7 +99,7 @@ class PinningPeerTrustManager(
         authType: String?,
         socket: Socket?
     ) {
-        verifyPeerChain(chain)
+        verifyPeerChain(chain, socket = socket)
     }
 
     override fun checkServerTrusted(
@@ -97,7 +107,7 @@ class PinningPeerTrustManager(
         authType: String?,
         socket: Socket?
     ) {
-        verifyPeerChain(chain)
+        verifyPeerChain(chain, socket = socket)
     }
 
     override fun checkClientTrusted(
@@ -105,7 +115,7 @@ class PinningPeerTrustManager(
         authType: String?,
         engine: SSLEngine?
     ) {
-        verifyPeerChain(chain)
+        verifyPeerChain(chain, socket = null)
     }
 
     override fun checkServerTrusted(
@@ -113,12 +123,12 @@ class PinningPeerTrustManager(
         authType: String?,
         engine: SSLEngine?
     ) {
-        verifyPeerChain(chain)
+        verifyPeerChain(chain, socket = null)
     }
 
     override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
 
-    private fun verifyPeerChain(chain: Array<out X509Certificate>?) {
+    private fun verifyPeerChain(chain: Array<out X509Certificate>?, socket: Socket?) {
         val leaf = chain?.firstOrNull()
             ?: throw CertificateException("Rantai sertifikat peer kosong.")
 
@@ -128,6 +138,9 @@ class PinningPeerTrustManager(
             requireShareLishPrefix = requireShareLishPrefix
         )
         capturedValidationResult = result
+        if (socket != null) {
+            validationBySocket[socket] = result
+        }
 
         val valid = when (result) {
             is CertificateValidationResult.Valid -> result
@@ -159,7 +172,7 @@ class PinningPeerTrustManager(
  * Guarantees:
  * - Mutual TLS (`needClientAuth = true`) using device KeyStore identity.
  * - TLS 1.2 baseline (API 26+) and TLS 1.3 enabled whenever supported by the platform.
- * - Strong cipher suite enforcement (rejects NULL, anon, EXPORT, RC4, DES/3DES).
+ * - Strong cipher suite enforcement (prefers platform default suites, rejects NULL, anon, EXPORT, RC4, DES/3DES, MD5, PSK, SRP, SCSV).
  * - Zero silent plaintext fallback on failure.
  */
 class MutualTlsTransportConfig(
@@ -171,6 +184,9 @@ class MutualTlsTransportConfig(
 ) : TransportSecurityConfig {
 
     override val isTlsEnabled: Boolean = true
+
+    @Volatile
+    private var serverTrustManager: PinningPeerTrustManager? = null
 
     fun localIdentity(deviceId: String): DeviceCertificateIdentity =
         identityProvider.getOrCreateIdentity(deviceId)
@@ -185,16 +201,20 @@ class MutualTlsTransportConfig(
         backlog: Int
     ): ServerSocket {
         val identity = identityProvider.getOrCreateIdentity(deviceId)
+        val trustHolder = arrayOfNulls<PinningPeerTrustManager>(1)
         val sslContext = buildSslContext(
             identity = identity,
             expectedPeerDeviceId = null,
-            trustManagerOut = null
+            trustManagerOut = trustHolder
         )
+        serverTrustManager = trustHolder[0]
+        val defaultSuites = runCatching { sslContext.serverSocketFactory.defaultCipherSuites }
+            .getOrDefault(emptyArray())
         val serverSocket = (sslContext.serverSocketFactory.createServerSocket() as SSLServerSocket).apply {
             reuseAddress = true
             needClientAuth = true
             enabledProtocols = selectSupportedProtocols(supportedProtocols)
-            enabledCipherSuites = selectStrongCipherSuites(supportedCipherSuites)
+            enabledCipherSuites = selectStrongCipherSuites(supportedCipherSuites, defaultSuites)
             bind(InetSocketAddress(requestedPort), backlog)
         }
         return serverSocket
@@ -217,7 +237,8 @@ class MutualTlsTransportConfig(
         return performAndVerifyHandshake(
             sslSocket = sslSocket,
             localIdentity = identityProvider.getOrCreateIdentity(localDeviceId),
-            handshakeTimeoutMs = handshakeTimeoutMs
+            handshakeTimeoutMs = handshakeTimeoutMs,
+            trustManager = serverTrustManager
         )
     }
 
@@ -240,15 +261,18 @@ class MutualTlsTransportConfig(
             expectedPeerDeviceId = expectedPeerDeviceId,
             trustManagerOut = trustHolder
         )
+        val defaultSuites = runCatching { sslContext.socketFactory.defaultCipherSuites }
+            .getOrDefault(emptyArray())
+        val peerHostForSocket = sanitizePeerHostForSni(hostAddress)
         val sslSocket = (sslContext.socketFactory.createSocket(
             rawSocket,
-            hostAddress,
+            peerHostForSocket,
             port,
             true
         ) as SSLSocket).apply {
             useClientMode = true
             enabledProtocols = selectSupportedProtocols(supportedProtocols)
-            enabledCipherSuites = selectStrongCipherSuites(supportedCipherSuites)
+            enabledCipherSuites = selectStrongCipherSuites(supportedCipherSuites, defaultSuites)
         }
 
         val info = try {
@@ -263,7 +287,7 @@ class MutualTlsTransportConfig(
             throw e
         } catch (e: Exception) {
             runCatching { sslSocket.close() }
-            throw mapTlsException(e, trustHolder[0]?.capturedValidationResult)
+            throw mapTlsException(e, trustHolder[0]?.consumeValidationResult(sslSocket))
         }
         return sslSocket to info
     }
@@ -285,19 +309,30 @@ class MutualTlsTransportConfig(
         try {
             sslSocket.startHandshake()
         } catch (e: Exception) {
-            val stage = classifyTlsFailureStage(e, trustManager?.capturedValidationResult)
+            val validation = trustManager?.consumeValidationResult(sslSocket)
+            val stage = classifyTlsFailureStage(e, validation)
+            val causeType = deepestCauseType(e)
             ShareLishDiagnostics.record(
                 DiagnosticCategory.TLS,
                 DiagnosticLevel.ERROR,
                 "${role}_TLS_STAGE_$stage",
-                "Handshake TLS ($role) gagal pada tahap $stage (${e.javaClass.simpleName})."
+                "Handshake TLS ($role) gagal pada tahap $stage (err=${e.javaClass.simpleName}, cause=$causeType)."
             )
-            throw mapTlsException(e, trustManager?.capturedValidationResult)
+            throw mapTlsException(e, validation)
+        } finally {
+            // Clear per-socket entry on success as well to avoid retaining Socket references.
+            trustManager?.consumeValidationResult(sslSocket)
         }
 
         val session = sslSocket.session
         val protocol = session.protocol
         if (protocol != TLS_1_3 && protocol != TLS_1_2) {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.TLS,
+                DiagnosticLevel.ERROR,
+                "${role}_TLS_PROTO_UNSUP",
+                "Versi TLS tidak didukung ($protocol)."
+            )
             throw TlsSecurityException(
                 TlsErrorCode.PROTOCOL_UNSUPPORTED,
                 "Versi TLS tidak didukung: $protocol"
@@ -306,6 +341,12 @@ class MutualTlsTransportConfig(
 
         val cipher = session.cipherSuite.orEmpty()
         if (isWeakCipher(cipher)) {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.TLS,
+                DiagnosticLevel.ERROR,
+                "${role}_TLS_WEAK_CIPHER",
+                "Cipher suite ditolak karena tidak memenuhi standar keamanan."
+            )
             throw TlsSecurityException(
                 TlsErrorCode.PROTOCOL_UNSUPPORTED,
                 "Cipher suite tidak memenuhi standar keamanan."
@@ -316,10 +357,18 @@ class MutualTlsTransportConfig(
             session.peerCertificates.firstOrNull() as? X509Certificate
         } catch (_: Exception) {
             null
-        } ?: throw TlsSecurityException(
-            TlsErrorCode.CERTIFICATE_INVALID,
-            "Sertifikat peer tidak dikirim saat TLS handshake."
-        )
+        } ?: run {
+            ShareLishDiagnostics.record(
+                DiagnosticCategory.TLS,
+                DiagnosticLevel.ERROR,
+                "${role}_TLS_PEER_CERT_MISSING",
+                "Sertifikat peer tidak diterima saat handshake TLS ($role)."
+            )
+            throw TlsSecurityException(
+                TlsErrorCode.CERTIFICATE_INVALID,
+                "Sertifikat peer tidak dikirim saat TLS handshake."
+            )
+        }
 
         val validation = CertificateValidator.validate(
             certificate = peerCert,
@@ -328,13 +377,41 @@ class MutualTlsTransportConfig(
         )
         val valid = when (validation) {
             is CertificateValidationResult.Valid -> validation
-            is CertificateValidationResult.Expired ->
+            is CertificateValidationResult.Expired -> {
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.TLS,
+                    DiagnosticLevel.ERROR,
+                    "${role}_TLS_CERT_EXPIRED",
+                    "Validasi sertifikat peer ($role) gagal: kedaluwarsa."
+                )
                 throw TlsSecurityException(TlsErrorCode.CERTIFICATE_EXPIRED, validation.reason)
-            is CertificateValidationResult.NotYetValid ->
+            }
+            is CertificateValidationResult.NotYetValid -> {
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.TLS,
+                    DiagnosticLevel.ERROR,
+                    "${role}_TLS_CERT_NOT_YET_VALID",
+                    "Validasi sertifikat peer ($role) gagal: belum berlaku (periksa jam perangkat)."
+                )
                 throw TlsSecurityException(TlsErrorCode.CERTIFICATE_INVALID, validation.reason)
-            is CertificateValidationResult.Invalid ->
+            }
+            is CertificateValidationResult.Invalid -> {
+                ShareLishDiagnostics.record(
+                    DiagnosticCategory.TLS,
+                    DiagnosticLevel.ERROR,
+                    "${role}_TLS_CERT_INVALID",
+                    "Validasi sertifikat peer ($role) gagal."
+                )
                 throw TlsSecurityException(TlsErrorCode.CERTIFICATE_INVALID, validation.reason)
+            }
         }
+
+        ShareLishDiagnostics.record(
+            DiagnosticCategory.TLS,
+            DiagnosticLevel.OK,
+            "${role}_TLS_HANDSHAKE_OK",
+            "Handshake mutual TLS ($role) selesai (proto=$protocol, cipher=$cipher)."
+        )
 
         return VerifiedTlsChannelInfo(
             protocol = protocol,
@@ -362,35 +439,61 @@ class MutualTlsTransportConfig(
             clock = clock
         )
         trustManagerOut?.set(0, trustManager)
-        return SSLContext.getInstance(TLS_1_2).apply {
+        val sslContext = runCatching { SSLContext.getInstance("TLS") }
+            .getOrElse { SSLContext.getInstance(TLS_1_2) }
+        return sslContext.apply {
             init(kmf.keyManagers, arrayOf<TrustManager>(trustManager), null)
         }
+    }
+
+    private fun deepestCauseType(error: Throwable): String {
+        var current: Throwable = error
+        var depth = 0
+        while (current.cause != null && current.cause !== current && depth < 5) {
+            current = current.cause!!
+            depth++
+        }
+        return current.javaClass.simpleName
     }
 
     private fun classifyTlsFailureStage(
         error: Throwable,
         validation: CertificateValidationResult?
     ): String {
-        val msg = error.message.orEmpty()
-        val causeName = error.cause?.javaClass?.simpleName.orEmpty()
-        val causeMsg = error.cause?.message.orEmpty()
-        val combined = "$msg $causeMsg"
+        val chainText = buildString {
+            var current: Throwable? = error
+            var depth = 0
+            while (current != null && depth < 5) {
+                append(current.javaClass.simpleName).append(' ')
+                append(current.message.orEmpty()).append(' ')
+                current = current.cause?.takeIf { it !== current }
+                depth++
+            }
+        }
         return when {
             validation is CertificateValidationResult.Expired -> "CERT_EXPIRED"
             validation is CertificateValidationResult.NotYetValid -> "CERT_NOT_YET_VALID"
             validation is CertificateValidationResult.Invalid -> "CERT_INVALID"
             error is SocketTimeoutException || error.cause is SocketTimeoutException -> "HANDSHAKE_TIMEOUT"
             error is EOFException || error.cause is EOFException -> "PEER_EOF"
-            causeName.contains("InvalidKey", ignoreCase = true) ||
-                combined.contains("Incompatible digest", ignoreCase = true) ||
-                combined.contains("keystore", ignoreCase = true) -> "KEYSTORE_SIGN"
-            combined.contains("Fingerprint", ignoreCase = true) -> "TRUST_PIN_CHANGED"
-            combined.contains("belum dipercaya", ignoreCase = true) -> "TRUST_UNKNOWN"
-            combined.contains("expired", ignoreCase = true) ||
-                combined.contains("kedaluwarsa", ignoreCase = true) -> "CERT_EXPIRED"
-            combined.contains("not yet valid", ignoreCase = true) ||
-                combined.contains("belum berlaku", ignoreCase = true) -> "CERT_NOT_YET_VALID"
-            error is CertificateException || combined.contains("certificate", ignoreCase = true) -> "CERT_VERIFY"
+            chainText.contains("InvalidKey", ignoreCase = true) ||
+                chainText.contains("Incompatible digest", ignoreCase = true) ||
+                chainText.contains("keystore", ignoreCase = true) ||
+                chainText.contains("KeyStoreException", ignoreCase = true) ||
+                chainText.contains("UnrecoverableKey", ignoreCase = true) -> "KEYSTORE_SIGN"
+            chainText.contains("Fingerprint", ignoreCase = true) -> "TRUST_PIN_CHANGED"
+            chainText.contains("belum dipercaya", ignoreCase = true) -> "TRUST_UNKNOWN"
+            chainText.contains("protocol_version", ignoreCase = true) ||
+                chainText.contains("NO_COMMON_PROTOCOL", ignoreCase = true) ||
+                chainText.contains("NO_SHARED_CIPHER", ignoreCase = true) ||
+                chainText.contains("cipher", ignoreCase = true) -> "PROTOCOL_MISMATCH"
+            chainText.contains("SIGNATURE", ignoreCase = true) ||
+                chainText.contains("tanda tangan", ignoreCase = true) -> "CERT_SIGNATURE"
+            chainText.contains("expired", ignoreCase = true) ||
+                chainText.contains("kedaluwarsa", ignoreCase = true) -> "CERT_EXPIRED"
+            chainText.contains("not yet valid", ignoreCase = true) ||
+                chainText.contains("belum berlaku", ignoreCase = true) -> "CERT_NOT_YET_VALID"
+            error is CertificateException || chainText.contains("certificate", ignoreCase = true) -> "CERT_VERIFY"
             else -> "HANDSHAKE"
         }
     }
@@ -435,13 +538,33 @@ class MutualTlsTransportConfig(
         const val TLS_1_3 = "TLSv1.3"
         const val TLS_1_2 = "TLSv1.2"
 
+        /**
+         * Strips IPv6 zone/scope suffix and returns null for raw IP literals so Conscrypt
+         * does not attempt invalid SNI framing (RFC 6066 forbids IP literals in SNI).
+         */
+        fun sanitizePeerHostForSni(rawHost: String): String? {
+            val cleaned = rawHost.trim().substringBefore('%')
+            if (cleaned.isEmpty()) return null
+            val isIpv4Literal = cleaned.all { it.isDigit() || it == '.' } && cleaned.contains('.')
+            val isIpv6Literal = cleaned.contains(':')
+            return if (isIpv4Literal || isIpv6Literal) null else cleaned
+        }
+
         fun selectSupportedProtocols(supported: Array<String>): Array<String> {
             val preferred = listOf(TLS_1_3, TLS_1_2).filter { it in supported }
             require(preferred.isNotEmpty()) { "Platform tidak mendukung TLS 1.2 atau TLS 1.3." }
             return preferred.toTypedArray()
         }
 
-        fun selectStrongCipherSuites(supported: Array<String>): Array<String> {
+        fun selectStrongCipherSuites(
+            supported: Array<String>,
+            preferredDefaults: Array<String> = emptyArray()
+        ): Array<String> {
+            val supportedSet = supported.toHashSet()
+            val strongDefaults = preferredDefaults.filter { it in supportedSet && !isWeakCipher(it) }
+            if (strongDefaults.isNotEmpty()) {
+                return strongDefaults.toTypedArray()
+            }
             val strong = supported.filterNot { isWeakCipher(it) }
             return if (strong.isNotEmpty()) strong.toTypedArray() else supported
         }
@@ -454,7 +577,11 @@ class MutualTlsTransportConfig(
                 upper.contains("EXPORT") ||
                 upper.contains("RC4") ||
                 upper.contains("DES") ||
-                upper.contains("MD5")
+                upper.contains("MD5") ||
+                upper.contains("PSK") ||
+                upper.contains("SRP") ||
+                upper.contains("KRB5") ||
+                upper.contains("SCSV")
         }
     }
 }

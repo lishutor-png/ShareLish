@@ -35,7 +35,8 @@ class DataStorePreferencesDataSource(
                 customDeviceName = prefs[KEY_CUSTOM_DEVICE_NAME],
                 themeModeKey = prefs[KEY_THEME_MODE],
                 storageFolderKey = prefs[KEY_STORAGE_FOLDER],
-                anonymousDeviceId = prefs[KEY_ANONYMOUS_DEVICE_ID]
+                anonymousDeviceId = prefs[KEY_ANONYMOUS_DEVICE_ID],
+                filePickerModeKey = prefs[KEY_FILE_PICKER_MODE]
             )
         }
 
@@ -69,10 +70,17 @@ class DataStorePreferencesDataSource(
         }
     }
 
+    override suspend fun setFilePickerModeKey(key: String) {
+        dataStore.edit { prefs ->
+            prefs[KEY_FILE_PICKER_MODE] = key
+        }
+    }
+
     companion object {
         val KEY_CUSTOM_DEVICE_NAME = stringPreferencesKey("custom_device_name")
         val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         val KEY_STORAGE_FOLDER = stringPreferencesKey("storage_folder")
         val KEY_ANONYMOUS_DEVICE_ID = stringPreferencesKey("anonymous_device_id")
+        val KEY_FILE_PICKER_MODE = stringPreferencesKey("file_picker_mode")
     }
 }

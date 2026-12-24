@@ -6,6 +6,7 @@ import com.example.core.common.DeviceInfoProvider
 import com.example.data.local.PreferencesDataSource
 import com.example.domain.model.AppSettings
 import com.example.domain.model.DeviceIdentity
+import com.example.domain.model.FilePickerMode
 import com.example.domain.model.StorageFolderOption
 import com.example.domain.model.ThemeMode
 import com.example.domain.repository.SettingsRepository
@@ -34,7 +35,8 @@ class DefaultSettingsRepository(
                 isCustomName = isCustom
             ),
             themeMode = ThemeMode.fromStorageKey(prefs.themeModeKey),
-            storageFolder = StorageFolderOption.fromStorageKey(prefs.storageFolderKey)
+            storageFolder = StorageFolderOption.fromStorageKey(prefs.storageFolderKey),
+            filePickerMode = FilePickerMode.fromStorageKey(prefs.filePickerModeKey)
         )
     }
 
@@ -68,6 +70,15 @@ class DefaultSettingsRepository(
     override suspend fun updateStorageFolder(folderOption: StorageFolderOption): AppResult<Unit> {
         return try {
             preferencesDataSource.setStorageFolderKey(folderOption.storageKey)
+            AppResult.Success(Unit)
+        } catch (throwable: Throwable) {
+            AppResult.Error(AppError.StorageWriteFailed(throwable))
+        }
+    }
+
+    override suspend fun updateFilePickerMode(mode: FilePickerMode): AppResult<Unit> {
+        return try {
+            preferencesDataSource.setFilePickerModeKey(mode.storageKey)
             AppResult.Success(Unit)
         } catch (throwable: Throwable) {
             AppResult.Error(AppError.StorageWriteFailed(throwable))
